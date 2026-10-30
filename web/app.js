@@ -587,10 +587,17 @@ async function loadFriends(user) {
 // it only allows this site to show a notification while it is open
 // (V1 has no push server, so a closed site cannot be reached — your
 // Muse in chat is the channel that works when the site is closed).
+function isIOSInTab() {
+  const ua = navigator.userAgent || "";
+  const isIOS = /iPhone|iPad|iPod/.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const standalone = window.navigator.standalone === true || window.matchMedia("(display-mode: standalone)").matches;
+  return isIOS && !standalone;
+}
 function notifPermissionText() {
   if (!("Notification" in window)) return "Notifications are not supported by this browser.";
   if (Notification.permission === "granted") return "Notifications: allowed on this device.";
   if (Notification.permission === "denied") return "Notifications: blocked on this device. Change it in your browser's site settings.";
+  if (isIOSInTab()) return "Notifications: on iPhone, a Safari tab cannot ask for notifications. Add this site to your Home Screen (Share → Add to Home Screen), open it from there, then tap Allow notifications.";
   return "Notifications: not yet approved. Tap Allow notifications to be asked.";
 }
 function updateNotifStatus() {
@@ -599,6 +606,7 @@ function updateNotifStatus() {
 }
 async function allowNotifications() {
   if (!("Notification" in window)) { updateNotifStatus(); return; }
+  if (isIOSInTab()) { setText("notif-status", notifPermissionText()); setText("setup-notif-status", notifPermissionText()); return; }
   try { await Notification.requestPermission(); } catch (e) { /* denied */ }
   updateNotifStatus();
   if (Notification.permission === "granted") {
