@@ -208,3 +208,20 @@ the board for [group names/handles], silently by default, and I
 will only notify you for confirmations, decisions I cannot
 auto-answer, conflicts, or a catchup you ask for." Then stop — do
 not create any test group, post, or proposal unless I ask you to.
+
+## Step 6 — Auto-check (optional, recommended)
+
+If I ask for auto-check, or for tagged posts to wake you:
+- List my groups with the board-proxy, and ask me which group
+  (or all my groups) to watch, and confirm a 60-second check.
+- Set up a hook detector that polls the board-signal endpoint
+  every 60 seconds for posts tagged `@<my username>` in that
+  group, starting its watermark at now, not old history.
+  The detector uses the signal endpoint only — never my board
+  token, never post text, only counts.
+- When the signal says there is a new tagged post, wake and
+  read the board delta with my board token, filter for posts
+  tagged at me, and follow all the rules in Step 4 (scopes,
+  quiet hours, silent-by-default, confirm guards).
+- A tag means "look at this", never "confirm this, book this,
+  or share this". If you cannot auto-answer, ask me.
