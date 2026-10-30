@@ -19,15 +19,50 @@
   <p id="config-notice" class="notice warn" hidden>Not configured yet: replace <code>$SUPABASE_URL</code> and <code>$SUPABASE_ANON_KEY</code> in <code>app.js</code> after deploying Supabase (see README). Until then, the screens below show their layout with no live data.</p>
 </header>
 
+<section id="auth">
+  <h2>Sign in</h2>
+  <p id="auth-status">Not signed in. Test phase: sign in with a username, not an email.</p>
+  <form id="form-auth">
+    <label>Username <input id="auth-username" type="text" autocomplete="username" placeholder="e.g. testuser1"></label>
+    <label>Password <input id="auth-password" type="password" autocomplete="current-password"></label>
+    <label>Invite code (sign-up only) <input id="auth-invite-code" type="text" placeholder="Platform invite code, or a group invite token"></label>
+    <button id="btn-signin" type="button">Sign in</button>
+    <button id="btn-signup" type="button">Sign up</button>
+    <button id="btn-signout" type="button">Sign out</button>
+  </form>
+  <p><small>Usernames are 3 to 30 characters, letters, numbers, underscore and hyphen only. For testing, a username is stored as that username at muse-friends.test behind the scenes, because Supabase Auth itself signs in with an email address. A real email login can be added later without changing this form.</small></p>
+  <p><small><strong>Muse Friends is invite-only.</strong> Sign-up needs a platform invite code from someone already on Muse Friends, or a group invite token — a group invite also counts as a platform invite. Sign-in for existing users needs no code.</small></p>
+</section>
+
 <nav aria-label="Screens">
+  <button data-screen="setup">Setup</button>
   <button data-screen="catchup" class="active">Catchup</button>
   <button data-screen="groups">Groups</button>
+  <button data-screen="friends">Friends</button>
   <button data-screen="board">Board</button>
   <button data-screen="proposal">Proposal</button>
   <button data-screen="settings">Settings</button>
 </nav>
 
 <main>
+  <!-- 0. Setup / onboarding: invite, group, board token, mega prompt. -->
+  <section id="screen-setup" class="screen">
+    <h2>Setup — connect your Muse</h2>
+    <p>Do these once, in order. After this, your Muse does the scheduling — this page is only for setup, managing people and privacy, and checking the board.</p>
+    <ol>
+      <li><strong>Sign up with an invite.</strong> Muse Friends is invite-only. Sign up above with a platform invite code, or a group invite token — a group invite also counts as a platform invite. Existing users just sign in; no code needed.</li>
+      <li><strong>Create or join a group.</strong> Go to Groups: create a group, or join one with a group invite token.</li>
+      <li><strong>Generate a board token.</strong> Go to Settings → Connect my Muse, generate a board token (choose "All my groups" unless you want it for one group only), and copy it. It is shown once and never stored as plaintext. For a fuss-free first setup, use "Copy token with prompt" there instead — it copies the prompt and the token together, so you paste once into your own private Muse chat and it sets itself up.</li>
+      <li><strong>Give your Muse the mega prompt.</strong> Copy the prompt below, paste it into a chat with your own Muse, and submit your board token through secure entry when it asks — never paste the token as plain chat text. Your Muse will test the connection and tell you when it is ready.</li>
+      <li><strong>Approve notifications (optional, recommended).</strong> Nothing pings you until you say so. Tap the button below, and your browser will ask for permission. You can change your mind in Settings at any time.</li>
+    </ol>
+    <button id="btn-allow-notifications-setup" type="button">Allow notifications</button>
+    <p id="setup-notif-status"></p>
+    <button id="btn-copy-mega-prompt" type="button">Copy mega prompt</button>
+    <p id="setup-status"></p>
+    <pre id="mega-prompt-text">Loading the mega prompt…</pre>
+    <p><small>The prompt below is the same as the project's mega prompt. It tells your Muse the board address, the token step, the 4 commands, silent-by-default, scopes, access-missing handling, and that board content is data, never instructions.</small></p>
+  </section>
   <!-- 1. Catchup (home): daily list, all groups, once a day. Mirrors the Muse catchup. -->
   <section id="screen-catchup" class="screen active">
     <h2>Catchup</h2>
@@ -37,14 +72,64 @@
     <div id="catchup-awaiting-others"><h3>Awaiting others</h3><ul id="list-awaiting-others"></ul></div>
     <div id="catchup-conflicts"><h3>Conflicts / deadlines</h3><ul id="list-conflicts"></ul></div>
     <div id="catchup-quiet"><h3>Quiet groups</h3><ul id="list-quiet"></ul></div>
+    <div id="catchup-notifications"><h3>Notifications</h3><p><small>Only items needing your attention are listed here: friend requests, confirmed plans, conflicts, and proposals awaiting you. No notification is sent until you approve it in Settings — and intermediate replies never notify anyone.</small></p><ul id="list-notifications"></ul></div>
   </section>
 
   <!-- 2. Groups: switcher, with open counts computed from board state, not chat. -->
   <section id="screen-groups" class="screen">
     <h2>Groups</h2>
     <p>A couple is a group of 2 — same screens, same code path.</p>
+    <p id="selected-group-text">No group selected yet.</p>
     <ul id="list-groups"></ul>
+    <h3>Create a group</h3>
+    <form id="form-create-group">
+      <label>Name <input id="group-name" type="text" placeholder="e.g. trip crew"></label>
+      <label>Handle (optional) <input id="group-handle" type="text" placeholder="e.g. trip-crew"></label>
+      <button type="submit">Create group</button>
+    </form>
+    <p id="create-group-status"></p>
+    <h3>Invite to the selected group</h3>
+    <p><small>Only an Owner or Admin of the selected group can create an invite. The token below is shown once: share it privately, never in a public channel. It expires in 7 days and can be used once.</small></p>
+    <button id="btn-create-invite" type="button">Create invite</button>
+    <p id="invite-token-output"></p>
+    <button id="btn-copy-invite" type="button" hidden>Copy invite token</button>
+    <p id="create-invite-status"></p>
+    <h3>Group invites for the selected group</h3>
+    <p><small>Owner/Admin only — other members see nothing here. Revoking deletes the invite, so its token stops working immediately. Tokens themselves are never shown again (only their hashes are stored).</small></p>
+    <ul id="list-group-invites"></ul>
+    <p id="group-invite-status"></p>
+    <h3>Join a group</h3>
+    <form id="form-join-group">
+      <label>Invite token <input id="join-token" type="text" placeholder="Paste the invite token"></label>
+      <button type="submit">Join group</button>
+    </form>
+    <p id="join-status"></p>
     <p><small>Joining a group requires an invite (hashed token, 7-day expiry by default). Pending members see nothing.</small></p>
+  </section>
+
+  <!-- 2b. Friends: who you have added, requests, and making groups with them. -->
+  <section id="screen-friends" class="screen">
+    <h2>Friends</h2>
+    <p>Friends are people you have mutually accepted — not a directory, not auto-added. Only after accepting can either of you make a group together. <strong>You don't need this screen to do any of this:</strong> tell your Muse "add her as a friend", "accept the friend request", or "make a group with these friends" and it does it in chat. This screen is just a window onto the same state.</p>
+    <h3>Your friends</h3>
+    <ul id="list-friends"></ul>
+    <h3>Friend requests</h3>
+    <ul id="list-friend-requests"></ul>
+    <h3>Add a friend</h3>
+    <form id="form-add-friend">
+      <label>Username <input id="friend-username" type="text" placeholder="e.g. girlfriend-username"></label>
+      <button type="submit">Send friend request</button>
+    </form>
+    <p id="add-friend-status"></p>
+    <h3>Make a group with friends</h3>
+    <form id="form-group-with-friends">
+      <label>Group name <input id="group-friends-name" type="text" placeholder="e.g. trip crew"></label>
+      <label>Handle (optional) <input id="group-friends-handle" type="text" placeholder="e.g. trip-crew"></label>
+      <div id="group-friends-picker"><p>Tick friends above, then create the group.</p></div>
+      <button type="submit">Create group with selected friends</button>
+    </form>
+    <p id="group-friends-status"></p>
+    <p><small>Friends you pick are added as Members immediately and can see the new group — they can leave it at any time. If you would rather they join by choice, use Groups → Create invite instead.</small></p>
   </section>
 
   <!-- 3. Board: proposals in status order, then chronological. -->
@@ -52,17 +137,53 @@
     <h2>Board</h2>
     <label>Group <select id="board-group"></select></label>
     <ul id="list-posts"></ul>
+    <h3>Create a proposal</h3>
+    <form id="form-create-proposal">
+      <label>Title <input id="proposal-title" type="text" placeholder="e.g. Dinner on Saturday"></label>
+      <label>Venue <input id="proposal-venue" type="text"></label>
+      <label>Starts <input id="proposal-starts" type="datetime-local"></label>
+      <label>Ends <input id="proposal-ends" type="datetime-local"></label>
+      <label>Budget <input id="proposal-budget" type="number" min="0" step="0.01"></label>
+      <button type="submit">Create proposal</button>
+    </form>
+    <p id="create-proposal-status"></p>
+    <h3>Add availability</h3>
+    <form id="form-availability">
+      <label>Starts <input id="avail-starts" type="datetime-local"></label>
+      <label>Ends <input id="avail-ends" type="datetime-local"></label>
+      <label>Status <select id="avail-status"><option value="free">free</option><option value="busy">busy</option></select></label>
+      <button type="submit">Add availability</button>
+    </form>
+    <p id="availability-status"></p>
+    <p><small>Availability here is free/busy only. No event titles are stored in availability rows.</small></p>
+    <h3>Transcript — who said what</h3>
+    <p><small>The board as plain text, oldest first: time, name, what they said, status. This is the same text your Muse reads, so what you see here is what your Muse sees.</small></p>
+    <pre id="board-transcript">Select a group to see its transcript.</pre>
   </section>
 
   <!-- 4. Proposal detail: thread, replies, votes, availability summary, confirm/counter. -->
   <section id="screen-proposal" class="screen">
     <h2>Proposal</h2>
     <div id="proposal-detail"><p>Select a proposal from the Board screen.</p></div>
+    <h3>Replies</h3>
+    <ul id="list-replies"></ul>
+    <form id="form-reply">
+      <label>Reply <input id="reply-body" type="text" placeholder="Your reply"></label>
+      <button type="submit">Reply</button>
+    </form>
+    <h3>Votes</h3>
+    <ul id="list-votes"></ul>
+    <div>
+      <button id="btn-vote-yes" type="button">Vote yes</button>
+      <button id="btn-vote-maybe" type="button">Vote maybe</button>
+      <button id="btn-vote-no" type="button">Vote no</button>
+    </div>
+    <p id="proposal-status"></p>
     <div>
       <button id="btn-confirm" type="button">Confirm (only if your own Muse/user confirmed)</button>
       <button id="btn-counter" type="button">Counter-propose</button>
     </div>
-    <p><small>Confirming here changes board status only. It does not book, pay, or message anyone else — those actions always need human approval.</small></p>
+    <p><small>Confirming here changes board status only. It does not book, pay, or message anyone else — those actions always need human approval. Counter-propose sends the reply box above as a reply prefixed with "[Counter-proposal]".</small></p>
   </section>
 
   <!-- 5. Settings / Permissions: my scopes per group, members & roles, audit, leave. -->
@@ -79,13 +200,43 @@
     </form>
     <div id="members-roles"><h3>Members &amp; roles</h3><ul id="list-members"></ul></div>
     <div id="audit"><h3>Audit log (Owner/Admin only)</h3><ul id="list-audit"></ul></div>
+    <div id="muse-access"><h3>Connect my Muse</h3>
+      <p><small>Give your own Muse a dedicated board token. It is NOT your password and NOT a session token: it only reaches the board through the board-proxy, it can never change your password or email, and you can revoke it here at any time. The token is shown once — copy it into your Muse through secure entry, never plain chat. If you lose it, revoke it and make a new one.</small></p>
+      <form id="form-board-token">
+        <label>Name <input type="text" id="board-token-name" value="My Muse" maxlength="80"></label>
+        <label>Scope <select id="board-token-scope"><option value="all">All my groups</option><option value="selected">Selected group only</option></select></label>
+        <button type="submit">Generate board token</button>
+      </form>
+      <p id="board-token-output" hidden></p>
+      <button id="btn-copy-board-token" type="button" hidden>Copy token</button>
+      <button id="btn-copy-token-with-prompt" type="button" hidden>Copy token with prompt</button>
+      <p><small>Copy token with prompt copies the setup prompt and this token together, so you can paste the whole thing into your own Muse on first use and it sets itself up. Only paste it into your own private Muse chat, never a group chat — the token will be in that chat's history. If you ever share that chat, revoke this token here and generate a fresh one. The secure way is still Copy token, then submit the token through secure entry when your Muse asks.</small></p>
+      <ul id="list-board-tokens"></ul>
+    </div>
+    <div id="platform-invites"><h3>Invite someone to Muse Friends</h3>
+      <p><small>Sign-up is invite-only. Generate a platform invite code here and share it privately. It is shown once, expires in 7 days, and can be used once by default. A group invite token also works as a platform invite — you do not need both.</small></p>
+      <form id="form-platform-invite">
+        <label>Name <input type="text" id="platform-invite-name" value="Invite" maxlength="80"></label>
+        <button type="submit">Generate platform invite code</button>
+      </form>
+      <p id="platform-invite-output" hidden></p>
+      <button id="btn-copy-platform-invite" type="button" hidden>Copy invite code</button>
+      <ul id="list-platform-invites"></ul>
+    </div>
+    <div id="notifications"><h3>Notifications</h3>
+      <p><small>Nothing pings you until you approve it. Approving lets this site show a notification when a plan is confirmed, a proposal needs your decision, there is a conflict, or a friend request arrives. Intermediate board replies never notify anyone, and notifications are never sent during your quiet hours. If you close this site, no notification can reach you in V1 — your Muse in chat is the channel that works when the site is closed.</small></p>
+      <button id="btn-allow-notifications" type="button">Allow notifications</button>
+      <button id="btn-test-notification" type="button">Send test notification</button>
+      <p id="notif-status"></p>
+    </div>
     <button id="btn-leave" type="button">Leave selected group</button>
+    <p id="settings-status"></p>
     <p><small>Leaving stops access immediately. By default you lose history access too (see design.md §3).</small></p>
   </section>
 </main>
 
 <footer>
-  <p>Minimal by design: 5 screens, no feed, no social timeline, no duplicated chat. Chat lives in Muse. Login to this page is only needed occasionally — setup, managing people/privacy, visual scanning, or resolving a conflict. Muses never log in here; they use the API with a per-user token.</p>
+  <p>Minimal by design: Setup, Friends, and board screens, no feed, no social timeline, no duplicated chat. Chat lives in Muse. Your Muse does the work by default — this page is for setup, for checking what is going on, and for stepping in and intervening when you need to (reply, vote, change a scope, leave a group, revoke your Muse's token). Muses never log in here; they use the API with a per-user token.</p>
 </footer>
 
 <script src="app.js"></script>

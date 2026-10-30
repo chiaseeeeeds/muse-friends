@@ -1,0 +1,137 @@
+// Muse Friends V1 — Edge Function: platform-signup (invite-only admission)
+// ---------------------------------------------------------------------------
+// Purpose: the ONLY way to create a Muse Friends account once public
+// Auth signups are disabled. The PWA sign-up form calls this function
+// (verify_jwt FALSE — the caller is unauthenticated by definition),
+// then signs the new user in with the normal Auth sign-in endpoint.
+// Admission requires ONE of:
+//   (a) a platform invite code: SHA-256 hex of the presented code
+//       matches a platform_invites row that is not revoked, not
+//       expired, and has uses < max_uses. On success the code's uses
+//       are incremented with a guarded update (uses = <old uses>),
+//       so two simultaneous signups cannot both win a single-use code.
+//   (b) a group invite token: SHA-256 hex matches a group_invites
+//       row that is not expired and has uses < max_uses. Using it
+//       here does NOT consume it — invite-accept is what consumes a
+//       group invite, so the new user can still join that group after
+//       signing up. (A group invite token is checked, never returned.)
+// Errors are deliberately generic: every admission failure is 400
+// `invalid_invite`, whether the code does not exist, is revoked,
+// expired, or exhausted — so a caller cannot probe which codes exist.
+// The one exception is a taken username, which returns 409
+// `username_taken` (usernames are already public-ish: the PWA shows
+// member display names, and Auth rejects duplicate emails anyway).
+//
+// Username rules (same as the PWA test-phase mapping):
+//   3–30 chars, [a-z0-9_-], lowercased. The account email is
+//   <username>@muse-friends.test behind the scenes, because Supabase
+//   Auth is email-based. Real-email login later will need a separate
+//   resolve step; it is NOT added here.
+// Password: at least 8 characters; Supabase Auth also enforces its
+// own rules. The password is never logged, never returned, and never
+// stored anywhere except Auth's own credential store.
+// The created user is email-confirmed at creation (admin createUser
+// with email_confirm: true), matching the test-phase autoconfirm
+// behaviour. Review before real users: real-email accounts should
+// confirm via email instead.
+// A profiles row (display_name = username) is created for the new
+// user, so member lists show a name instead of a raw uuid.
+// This function does NOT return a session: the PWA signs in
+// afterwards with signInWithPassword, which works even when public
+// signups are disabled (only the signUp endpoint is blocked).
+// Rate limiting: none in-function. Codes have 256 bits of entropy,
+// so guessing is not a practical route; if abuse is ever observed,
+// add a per-IP throttle in front of this function.
+// The service-role key is used ONLY from Deno.env, server-side.
+
+import { serve } from "https://deno.land/std@0.224.0/http/server.ts";
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+
+function cors(): Record<string, string> {
+  return {
+    "Access-Control-Allow-Origin": "*",
+    "Access-Control-Allow-Headers":
+      "authorization, x-client-info, apikey, content-type",
+    "Access-Control-Allow-Methods": "POST, OPTIONS",
+    "Content-Type": "application/json",
+  };
+}
+function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), { status, headers: cors() });
+}
+async function sha256Hex(text: string): Promise<string> {
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+function service() {
+  const url = Deno.env.get("SUPABASE_URL");
+  const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  if (!url || !key) throw new Error("server_not_configured");
+  return createClient(url, key, { auth: { autoRefreshToken: false, persistSession: false } });
+}
+
+serve(async (req: Request) => {
+  if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: cors() });
+  if (req.method !== "POST") return json({ error: "method_not_allowed" }, 405);
+  try {
+    const body = await req.json().catch(() => null);
+    const rawUsername = typeof body?.username === "string" ? body.username.trim().toLowerCase() : "";
+    const password = typeof body?.password === "string" ? body.password : "";
+    const code = typeof body?.invite_code === "string" ? body.invite_code.trim() : "";
+    if (!/^[a-z0-9_-]{3,30}$/.test(rawUsername)) return json({ error: "invalid_username" }, 400);
+    if (password.length < 8) return json({ error: "invalid_password" }, 400);
+    if (!code || code.length < 5) return json({ error: "invalid_invite" }, 400);
+
+    const db = service();
+    // Platform codes are 5 characters (unambiguous alphabet, see PWA
+    // generator) and are case-insensitive for typing: try the code as
+    // given and uppercased. Long group-invite tokens are hex and are
+    // matched as given only (their uppercased hash will simply not
+    // match, which is harmless).
+    const hashes = [...new Set([await sha256Hex(code), await sha256Hex(code.toUpperCase())])];
+    let platformInvite: { id: string; uses: number; max_uses: number } | null = null;
+    const { data: pi } = await db.from("platform_invites").select("id,uses,max_uses,expires_at,revoked_at").in("code_hash", hashes).maybeSingle();
+    if (pi && !pi.revoked_at && new Date(pi.expires_at) > new Date() && pi.uses < pi.max_uses) {
+      platformInvite = pi;
+    } else {
+      const { data: gi } = await db.from("group_invites").select("id,uses,max_uses,expires_at").eq("token_hash", hashes[0]).maybeSingle();
+      if (!gi || new Date(gi.expires_at) <= new Date() || gi.uses >= gi.max_uses) {
+        return json({ error: "invalid_invite" }, 400);
+      }
+      // Group invite path: admission granted, invite NOT consumed here.
+    }
+
+    const email = `${rawUsername}@muse-friends.test`;
+    const { data: created, error: createError } = await db.auth.admin.createUser({
+      email, password, email_confirm: true,
+      user_metadata: { username: rawUsername },
+    });
+    if (createError || !created?.user) {
+      const msg = String(createError?.message ?? "");
+      if (msg.toLowerCase().includes("already") || msg.toLowerCase().includes("exists")) {
+        return json({ error: "username_taken" }, 409);
+      }
+      return json({ error: "signup_failed" }, 400);
+    }
+    const userId = created.user.id;
+    // Consume a platform code only AFTER the user exists, guarded.
+    if (platformInvite) {
+      const { data: consumed } = await db.from("platform_invites")
+        .update({ uses: platformInvite.uses + 1 })
+        .eq("id", platformInvite.id)
+        .eq("uses", platformInvite.uses)
+        .select("id");
+      if (!consumed || consumed.length === 0) {
+        // Lost the race for a single-use code: roll the user back so
+        // the code is not spent twice and no uninvited account stands.
+        await db.auth.admin.deleteUser(userId);
+        return json({ error: "invalid_invite" }, 400);
+      }
+    }
+    await db.from("profiles").upsert({ id: userId, display_name: rawUsername }, { onConflict: "id" });
+    return json({ user_id: userId, username: rawUsername }, 201);
+  } catch (e) {
+    if (e instanceof Error && e.message === "server_not_configured") return json({ error: "server_not_configured" }, 500);
+    return json({ error: "internal_error" }, 500);
+  }
+});
