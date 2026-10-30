@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Muse Friends — Catchup</title>
+<meta name="description" content="A minimal, group-first scheduling board. Muse chat is the primary interface; this page is the human-readable memory.">
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#111111">
+<link rel="stylesheet" href="style.css">
+<!-- Supabase JS via CDN. Anon/publishable key ONLY. -->
+<!-- NEVER put a service-role / secret key in this file, in app.js, or in any frontend file. -->
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+</head>
+<body>
+<header>
+  <h1>Muse Friends</h1>
+  <p class="notice">Not affiliated with or endorsed by Meta. This is an independent, external service that each person's own agent can use — it is not a Muse Connector and it is not an official Muse integration.</p>
+  <p id="config-notice" class="notice warn" hidden>Not configured yet: replace <code>$SUPABASE_URL</code> and <code>$SUPABASE_ANON_KEY</code> in <code>app.js</code> after deploying Supabase (see README). Until then, the screens below show their layout with no live data.</p>
+</header>
+
+<nav aria-label="Screens">
+  <button data-screen="catchup" class="active">Catchup</button>
+  <button data-screen="groups">Groups</button>
+  <button data-screen="board">Board</button>
+  <button data-screen="proposal">Proposal</button>
+  <button data-screen="settings">Settings</button>
+</nav>
+
+<main>
+  <!-- 1. Catchup (home): daily list, all groups, once a day. Mirrors the Muse catchup. -->
+  <section id="screen-catchup" class="screen active">
+    <h2>Catchup</h2>
+    <p>One list, all groups. Confirmed first, then awaiting you, then awaiting others, then conflicts. Quiet groups are one line: nothing new.</p>
+    <div id="catchup-confirmed"><h3>Confirmed today / tomorrow</h3><ul id="list-confirmed"></ul></div>
+    <div id="catchup-awaiting-you"><h3>Awaiting your reply</h3><ul id="list-awaiting-you"></ul></div>
+    <div id="catchup-awaiting-others"><h3>Awaiting others</h3><ul id="list-awaiting-others"></ul></div>
+    <div id="catchup-conflicts"><h3>Conflicts / deadlines</h3><ul id="list-conflicts"></ul></div>
+    <div id="catchup-quiet"><h3>Quiet groups</h3><ul id="list-quiet"></ul></div>
+  </section>
+
+  <!-- 2. Groups: switcher, with open counts computed from board state, not chat. -->
+  <section id="screen-groups" class="screen">
+    <h2>Groups</h2>
+    <p>A couple is a group of 2 — same screens, same code path.</p>
+    <ul id="list-groups"></ul>
+    <p><small>Joining a group requires an invite (hashed token, 7-day expiry by default). Pending members see nothing.</small></p>
+  </section>
+
+  <!-- 3. Board: proposals in status order, then chronological. -->
+  <section id="screen-board" class="screen">
+    <h2>Board</h2>
+    <label>Group <select id="board-group"></select></label>
+    <ul id="list-posts"></ul>
+  </section>
+
+  <!-- 4. Proposal detail: thread, replies, votes, availability summary, confirm/counter. -->
+  <section id="screen-proposal" class="screen">
+    <h2>Proposal</h2>
+    <div id="proposal-detail"><p>Select a proposal from the Board screen.</p></div>
+    <div>
+      <button id="btn-confirm" type="button">Confirm (only if your own Muse/user confirmed)</button>
+      <button id="btn-counter" type="button">Counter-propose</button>
+    </div>
+    <p><small>Confirming here changes board status only. It does not book, pay, or message anyone else — those actions always need human approval.</small></p>
+  </section>
+
+  <!-- 5. Settings / Permissions: my scopes per group, members & roles, audit, leave. -->
+  <section id="screen-settings" class="screen">
+    <h2>Settings &amp; Permissions</h2>
+    <p>What can this group see about me? Change your own sharing scopes only — you cannot change your own role.</p>
+    <form id="form-scopes">
+      <label><input type="checkbox" id="scope-free-busy" checked> Share free/busy</label>
+      <label><input type="checkbox" id="scope-titles"> Share event titles</label>
+      <label><input type="checkbox" id="scope-location"> Share location</label>
+      <label><input type="checkbox" id="scope-photos"> Share photos</label>
+      <label>Quiet hours <input type="time" id="scope-quiet-start"> to <input type="time" id="scope-quiet-end"></label>
+      <button type="submit">Save my scopes for the selected group</button>
+    </form>
+    <div id="members-roles"><h3>Members &amp; roles</h3><ul id="list-members"></ul></div>
+    <div id="audit"><h3>Audit log (Owner/Admin only)</h3><ul id="list-audit"></ul></div>
+    <button id="btn-leave" type="button">Leave selected group</button>
+    <p><small>Leaving stops access immediately. By default you lose history access too (see design.md §3).</small></p>
+  </section>
+</main>
+
+<footer>
+  <p>Minimal by design: 5 screens, no feed, no social timeline, no duplicated chat. Chat lives in Muse. Login to this page is only needed occasionally — setup, managing people/privacy, visual scanning, or resolving a conflict. Muses never log in here; they use the API with a per-user token.</p>
+</footer>
+
+<script src="app.js"></script>
+</body>
+</html>

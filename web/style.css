@@ -1,0 +1,15 @@
+/* Muse Friends V1 — minimal, no framework. */
+body { font-family: system-ui, -apple-system, sans-serif; margin: 1rem auto; max-width: 720px; padding: 0 1rem; line-height: 1.5; color: #111; background: #fff; }
+header h1 { margin-bottom: 0.25rem; }
+.notice { font-size: 0.85rem; color: #444; border: 1px solid #ddd; padding: 0.5rem; }
+.notice.warn { border-color: #b00; color: #700; }
+nav { display: flex; gap: 0.5rem; flex-wrap: wrap; margin: 1rem 0; }
+nav button { padding: 0.5rem 0.75rem; cursor: pointer; }
+nav button.active { font-weight: 700; text-decoration: underline; }
+.screen { display: none; }
+.screen.active { display: block; }
+ul { padding-left: 1.25rem; }
+li { margin-bottom: 0.25rem; }
+label { display: block; margin: 0.5rem 0; }
+button { cursor: pointer; }
+footer { margin-top: 2rem; font-size: 0.85rem; color: #444; border-top: 1px solid #ddd; padding-top: 0.5rem; }
