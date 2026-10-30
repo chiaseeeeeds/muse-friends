@@ -41,6 +41,11 @@
 //   POST {action:"confirm", post_id}
 //   POST {action:"conflict-check", post_id} or {group_id, start_at, end_at}
 //   POST {action:"aggregated-availability", group_id, start_at, end_at, slot_minutes?}
+//   POST {action:"rename-group", group_id, name, handle?} (Owner only, all-groups token only, audit group_renamed)
+//   POST {action:"delete-group", group_id} (Owner only, all-groups token only, soft-delete deleted_at, audit group_deleted)
+//   POST {action:"friend-block", friendship_id} / {action:"friend-unblock", friendship_id} (party only, all-groups token only;
+//     unblock restores blocked -> accepted for either party in V1, because friendships have no blocked_by column — see SKILL.md)
+//   Deleted groups (deleted_at set) are invisible: groups/list, list, scopes, transcript, and all writes return forbidden/not_found for them.
 // Responses are JSON. Errors: 401 unauthenticated, 403 forbidden
 // (not a member, wrong scope, Observer writing, scope opt-out),
 // 404 not_found (post/group not visible to this token),
@@ -100,11 +105,27 @@ async function memberOf(db: ReturnType<typeof createClient>, userId: string, gro
   const { data } = await db.from("group_members").select("role,status").eq("group_id", groupId).eq("user_id", userId).maybeSingle();
   return (data as MemberRow | null) ?? null;
 }
+async function groupNotDeleted(db: ReturnType<typeof createClient>, groupId: string): Promise<boolean> {
+  const { data } = await db.from("groups").select("deleted_at").eq("id", groupId).maybeSingle();
+  if (!data) return false;
+  return (data as { deleted_at: string | null }).deleted_at === null;
+}
 async function requireMember(db: ReturnType<typeof createClient>, tok: TokenRow, groupId: string, write: boolean): Promise<MemberRow | Response> {
   if (tok.group_id && tok.group_id !== groupId) return json({ error: "forbidden" }, 403);
   const m = await memberOf(db, tok.user_id, groupId);
   if (!m || m.status !== "active") return json({ error: "forbidden" }, 403);
+  if (!(await groupNotDeleted(db, groupId))) return json({ error: "forbidden" }, 403);
   if (write && !WRITER_ROLES.has(m.role)) return json({ error: "forbidden" }, 403);
+  return m;
+}
+async function requireOwner(db: ReturnType<typeof createClient>, tok: TokenRow, groupId: string): Promise<MemberRow | Response> {
+  // Group/friend actions are all-groups-token only, matching
+  // group-with-friends and create-group above.
+  if (tok.group_id) return json({ error: "forbidden", detail: "group-scoped token cannot manage groups" }, 403);
+  const m = await memberOf(db, tok.user_id, groupId);
+  if (!m || m.status !== "active") return json({ error: "forbidden" }, 403);
+  if (!(await groupNotDeleted(db, groupId))) return json({ error: "not_found" }, 404);
+  if (m.role !== "Owner") return json({ error: "forbidden" }, 403);
   return m;
 }
 async function sharers(db: ReturnType<typeof createClient>, groupId: string) {
@@ -155,8 +176,8 @@ serve(async (req: Request) => {
     if (req.method === "GET") {
       const action = url.searchParams.get("action");
       if (action === "groups") {
-        const { data } = await db.from("group_members").select("group_id,role,status,groups(name,handle)").eq("user_id", tok.user_id).eq("status", "active");
-        const rows = (data ?? []).filter((m: { group_id: string }) => !tok.group_id || tok.group_id === m.group_id);
+        const { data } = await db.from("group_members").select("group_id,role,status,groups(name,handle,deleted_at)").eq("user_id", tok.user_id).eq("status", "active");
+        const rows = (data ?? []).filter((m: { group_id: string; groups: { deleted_at: string | null } | null }) => (!tok.group_id || tok.group_id === m.group_id) && (!m.groups || m.groups.deleted_at === null));
         return json({ groups: rows });
       }
       if (action === "list") {
@@ -442,6 +463,65 @@ serve(async (req: Request) => {
       await db.from("sharing_scopes").insert({ user_id: tok.user_id, group_id: group.id });
       await db.from("audit_log").insert({ group_id: group.id, actor_id: tok.user_id, action: "group_created" });
       return json({ group, members: [owner.data] }, 201);
+    }
+    if (body.action === "rename-group") {
+      const groupId = body.group_id;
+      if (typeof groupId !== "string" || !UUID_RE.test(groupId)) return json({ error: "invalid_group_id" }, 400);
+      const m = await requireOwner(db, tok, groupId);
+      if (m instanceof Response) return m;
+      const name = typeof body.name === "string" ? body.name.trim() : "";
+      if (name.length < 1 || name.length > 80 || /[\r\n\t]/.test(name)) return json({ error: "invalid_name" }, 400);
+      const update: Record<string, unknown> = { name };
+      if (body.handle !== undefined) {
+        if (body.handle === null || (typeof body.handle === "string" && body.handle.trim() === "")) {
+          update.handle = null;
+        } else {
+          const handle = String(body.handle).trim().toLowerCase();
+          if (!/^[a-z0-9][a-z0-9_-]{0,31}$/.test(handle)) return json({ error: "invalid_handle" }, 400);
+          const { data: taken } = await db.from("groups").select("id").eq("handle", handle).is("deleted_at", null).neq("id", groupId).maybeSingle();
+          if (taken) return json({ error: "handle_taken" }, 409);
+          update.handle = handle;
+        }
+      }
+      const { data, error } = await db.from("groups").update(update).eq("id", groupId).select("id,name,handle").single();
+      if (error || !data) return json({ error: "rename_failed" }, 500);
+      await db.from("audit_log").insert({ group_id: groupId, actor_id: tok.user_id, action: "group_renamed", target_id: groupId, details: { name } });
+      return json({ group: data });
+    }
+    if (body.action === "delete-group") {
+      const groupId = body.group_id;
+      if (typeof groupId !== "string" || !UUID_RE.test(groupId)) return json({ error: "invalid_group_id" }, 400);
+      const m = await requireOwner(db, tok, groupId);
+      if (m instanceof Response) return m;
+      const { data, error } = await db.from("groups").update({ deleted_at: new Date().toISOString() }).eq("id", groupId).select("id").single();
+      if (error || !data) return json({ error: "delete_failed" }, 500);
+      await db.from("audit_log").insert({ group_id: groupId, actor_id: tok.user_id, action: "group_deleted", target_id: groupId });
+      return json({ deleted: true, group_id: groupId });
+    }
+    if (body.action === "friend-block" || body.action === "friend-unblock") {
+      // Group-scoped tokens cannot manage friends, as with all other
+      // friend actions. Caller must be a party to the friendship row.
+      if (tok.group_id) return json({ error: "forbidden", detail: "group-scoped token cannot manage friends" }, 403);
+      if (typeof body.friendship_id !== "string" || !UUID_RE.test(body.friendship_id)) return json({ error: "invalid_friendship_id" }, 400);
+      const { data: fr } = await db.from("friendships").select("id,requester_id,addressee_id,status").eq("id", body.friendship_id).maybeSingle();
+      if (!fr || (fr.requester_id !== tok.user_id && fr.addressee_id !== tok.user_id)) return json({ error: "not_found" }, 404);
+      if (body.action === "friend-block") {
+        if (fr.status === "blocked") return json({ error: "already_blocked" }, 409);
+        if (fr.status !== "accepted" && fr.status !== "pending") return json({ error: "not_applicable" }, 409);
+        const { data, error } = await db.from("friendships").update({ status: "blocked" }).eq("id", fr.id).select("id,status").single();
+        if (error || !data) return json({ error: "block_failed" }, 500);
+        return json({ friendship: data });
+      }
+      // friend-unblock: INTERPRETED RULE — V1 friendships have no
+      // blocked_by column, so the proxy cannot prove who blocked.
+      // Enforcing "only the blocking party may unblock" would need
+      // a migration adding blocked_by. Until then, either party may
+      // restore a blocked friendship to accepted. This is documented
+      // in SKILL.md as the V1 rule, not as a proof of who blocked.
+      if (fr.status !== "blocked") return json({ error: "not_applicable" }, 409);
+      const { data, error } = await db.from("friendships").update({ status: "accepted" }).eq("id", fr.id).select("id,status").single();
+      if (error || !data) return json({ error: "unblock_failed" }, 500);
+      return json({ friendship: data });
     }
     return json({ error: "unknown_action" }, 400);
   } catch (e) {

@@ -31,8 +31,10 @@ This skill is the operational checklist you follow on every turn.
      group. It cannot read groups this user is not an active member
      of, because the board-proxy re-checks membership on every call.
      It cannot change roles, manage members, manage invites, change
-     scopes, read memories or audit, or delete anything — there is
-     no proxy endpoint for any of those.
+     scopes, or read memories or audit — there is no proxy endpoint
+     for those. It CAN, as Owner with an all-groups token, rename
+     or soft-delete a group, and block/unblock a friend (see
+     "Friends and groups via your Muse").
    - The service-role / secret key is NEVER used here, NEVER shown
      in chat, and NEVER put in a prompt, file, or frontend page.
    - If the token is missing, revoked, or rejected (401/403), stop
@@ -192,6 +194,43 @@ is always available, never required for the normal flow.
   `{"action":"friend-remove","friendship_id":"<ID>"}` — either party.
   Removing an accepted friend deletes the row; it does not remove
   either person from groups they already share.
+- Block a friend: `{"action":"friend-block","friendship_id":"<ID>"}` —
+  either party, from accepted or pending, to `blocked`. A blocked
+  friend disappears from the normal friends list (accepted only)
+  and appears in the Blocked list instead. Blocking does NOT remove
+  anyone from shared groups — removing someone from a group is a
+  separate Owner action.
+- Unblock: `{"action":"friend-unblock","friendship_id":"<ID>"}` —
+  blocked → accepted. V1 RULE (interpreted, documented here):
+  either party may unblock, because friendships record no
+  `blocked_by` column, so the proxy cannot prove who blocked.
+  Enforcing "only the blocking party may unblock" would need a
+  migration adding `blocked_by`; until then, do not claim the
+  unblocker was the blocker. A blocked user also cannot re-request
+  friendship (`blocked` 409/403) until unblocked.
+- Rename a group: `{"action":"rename-group","group_id":"<ID>","name":"<1-80 chars>","handle":"<optional>"}`
+  — Owner only, all-groups token only (a group-scoped token is
+  rejected, even for its own group). Omit `handle` to keep it,
+  pass `null` or "" to clear it, pass a new handle to change it
+  (uniqueness checked against non-deleted groups, 409
+  `handle_taken`). Writes an audit `group_renamed` row.
+- Delete a group: `{"action":"delete-group","group_id":"<ID>"}` —
+  Owner only, all-groups token only. This is a SOFT delete: it
+  sets `groups.deleted_at = now()`, writes an audit
+  `group_deleted` row, and the group then disappears from
+  groups/list and from every board read/write for all members.
+  Nothing is hard-deleted in V1. The PWA rename/delete buttons
+  in Settings use the same Owner rule via PostgREST, but they do
+  NOT write an audit row (direct audit insert is not granted to
+  authenticated users) — audit for rename/delete is written only
+  when a Muse does it via the proxy.
+- Slot summary, templates, deadlines, and tags (PWA + Muse):
+  a proposal's `data` may carry `deadline_at` (ISO) — display
+  only, never an automatic nudge. Templates (Cafe/Dinner/Movie)
+  are prefill only, never a submit. Board search/status/tag
+  filtering in the PWA is client-side over already-loaded posts.
+  Mention `@username` in a title or note to tag that person's
+  Muse for auto-check; never auto-insert a tag.
 - Make a group with accepted friends:
   `{"action":"group-with-friends","name":"<NAME>","handle":"<HANDLE>","friend_ids":["<UUID>",...]}`
   — you become Owner, each picked friend becomes an active Member

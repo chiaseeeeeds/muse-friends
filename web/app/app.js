@@ -23,6 +23,10 @@ let selectedGroupId = null;
 let selectedProposalId = null;
 let membershipsCache = [];
 let postsCache = [];
+let allGroupsPostsCache = [];
+let currentUserId = null;
+let catchupFilter = "all";
+let deleteGroupArmed = false;
 
 // --- screen switching (Setup + Friends + board screens, V1) ---
 document.querySelectorAll("nav button").forEach((btn) => {
@@ -78,6 +82,145 @@ function renderClickableList(elId, items, emptyText) {
     btn.addEventListener("click", item.onClick);
     li.appendChild(btn);
     el.appendChild(li);
+  }
+}
+
+function localDateString(d) {
+  const y = d.getFullYear(), m = String(d.getMonth() + 1).padStart(2, "0"), day = String(d.getDate()).padStart(2, "0");
+  return y + "-" + m + "-" + day;
+}
+function formatDeadline(iso) {
+  try { return new Date(iso).toLocaleString([], { weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }); } catch (e) { return iso; }
+}
+function formatSlotTime(iso) {
+  try { return new Date(iso).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" }); } catch (e) { return iso; }
+}
+
+// Board filters (feature 5): client-side only, over posts already
+// loaded for the selected group. No new API call, no new endpoint.
+function renderBoardPosts() {
+  const search = (document.getElementById("board-search") ? document.getElementById("board-search").value.trim().toLowerCase() : "");
+  const statusFilter = document.getElementById("board-status-filter") ? document.getElementById("board-status-filter").value : "all";
+  const tag = (document.getElementById("board-tag-filter") ? document.getElementById("board-tag-filter").value.trim().toLowerCase() : "");
+  const rootPosts = postsCache.filter((p) => !p.parent_id);
+  const filtered = rootPosts.filter((p) => {
+    if (statusFilter !== "all" && p.status !== statusFilter) return false;
+    const hay = ((p.title || "") + " " + (p.body || "")).toLowerCase();
+    if (search && !hay.includes(search)) return false;
+    if (tag && !hay.includes("@" + tag)) return false;
+    return true;
+  });
+  renderClickableList("list-posts", filtered.map((p) => ({
+    label: "[" + p.status + "] " + (p.title || "(untitled)"),
+    onClick: async () => {
+      selectedProposalId = p.id;
+      await loadAll();
+    },
+  })), "No posts in this group yet.");
+  setText("board-filter-status", "Showing " + filtered.length + " of " + rootPosts.length + " posts in this group." + (search || statusFilter !== "all" || tag ? " Filters run over already-loaded posts only." : " Search, status, and tag filters run only over posts already loaded for the selected group — no new request is made."));
+}
+
+// All-groups catchup (feature 2): one combined list across every
+// active group the user is in. Left/blocked groups are never in
+// membershipsCache (status filter) and deleted groups are filtered
+// out there too, so they never appear here. The per-group view is
+// kept as the catchup scope filter — it is not removed.
+function renderCatchup() {
+  const groupsToShow = catchupFilter === "all"
+    ? allGroupsPostsCache
+    : allGroupsPostsCache.filter((g) => g.group_id === catchupFilter);
+  const today = new Date(), tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000);
+  const todayStr = localDateString(today), tomorrowStr = localDateString(tomorrow);
+  const confirmed = [], awaitingYou = [], awaitingOthers = [], conflicts = [];
+  const quietNames = [];
+  for (const g of groupsToShow) {
+    const roots = (g.posts || []).filter((p) => !p.parent_id);
+    if (roots.length === 0) { quietNames.push(g.group_name); continue; }
+    const prefix = catchupFilter === "all" ? ("[" + g.group_name + "] ") : "";
+    for (const p of roots) {
+      const title = prefix + (p.title || "(untitled)");
+      const deadline = p.data && p.data.deadline_at ? (" — Needs reply by " + formatDeadline(p.data.deadline_at)) : "";
+      if (p.status === "confirmed") {
+        const startDate = p.data && p.data.starts_at ? localDateString(new Date(p.data.starts_at)) : null;
+        if (startDate === todayStr || startDate === tomorrowStr || !startDate) confirmed.push(title + (startDate ? "" : " (date not recorded)"));
+      } else if (p.status === "conflict") {
+        conflicts.push(title + deadline);
+      } else if (p.status === "proposed" || p.status === "checking") {
+        if (p.author_id === currentUserId) awaitingOthers.push(title + deadline);
+        else awaitingYou.push(title + deadline);
+        if (p.data && p.data.deadline_at) conflicts.push(title + deadline);
+      }
+    }
+  }
+  renderList("list-confirmed", confirmed, "No confirmed plans today/tomorrow.");
+  renderList("list-awaiting-you", awaitingYou, "Nothing awaiting you.");
+  renderList("list-awaiting-others", awaitingOthers, "Nothing awaiting others.");
+  renderList("list-conflicts", conflicts, "No conflicts or deadlines.");
+  renderList("list-quiet", quietNames.length > 0 ? ["Quiet groups: " + quietNames.join(", ")] : [], "No quiet groups.");
+  setText("catchup-filter-status", catchupFilter === "all" ? "Showing all groups. Pick one group above to filter to that group only." : "Showing one group only. Pick All groups above to see everything again.");
+}
+
+// Scopes explainer (feature 6c): plain language, from the SAVED
+// scopes row loaded for the selected group — never hardcoded, and
+// never claiming a toggled-but-unsaved change is live.
+function updateScopesExplainer(scope) {
+  if (!scope) {
+    setText("scopes-explainer", "This group can see: free/busy only (no scopes row yet, so defaults apply). This group cannot see: event titles, location, photos. Quiet hours: none set.");
+    return;
+  }
+  const can = [], cannot = [];
+  if (scope.share_free_busy) can.push("free/busy"); else cannot.push("free/busy");
+  if (scope.share_event_titles) can.push("event titles"); else cannot.push("event titles");
+  if (scope.share_location) can.push("location"); else cannot.push("location");
+  if (scope.share_photos) can.push("photos"); else cannot.push("photos");
+  const quiet = (scope.quiet_hours_start && scope.quiet_hours_end) ? (scope.quiet_hours_start + " to " + scope.quiet_hours_end) : "none set";
+  setText("scopes-explainer", "This group can see: " + (can.length ? can.join(", ") : "nothing") + ". This group cannot see: " + (cannot.length ? cannot.join(", ") : "nothing") + ". Quiet hours: " + quiet + ".");
+}
+
+// Slot summary (feature 1): counts only, via the signed-in user's
+// JWT to the existing aggregated-availability and conflict-check
+// functions. NEVER renders who is busy or why: conflicts[] from
+// conflict-check (user ids) are deliberately ignored, and only
+// outstanding (not-yet-answered) names are shown.
+async function loadSlotSummary(proposal) {
+  const statusEl = document.getElementById("proposal-slot-status");
+  if (!proposal || !proposal.data || !proposal.data.starts_at || !proposal.data.ends_at) {
+    if (statusEl) statusEl.textContent = "Select a proposal with a start and end time to see its slot summary.";
+    renderList("list-slot-summary", [], "No slots to show.");
+    setText("proposal-conflict-status", "");
+    return;
+  }
+  if (statusEl) statusEl.textContent = "Loading slot summary…";
+  const agg = await callFunction("aggregated-availability", { group_id: selectedGroupId, start_at: proposal.data.starts_at, end_at: proposal.data.ends_at, slot_minutes: 60 });
+  const cc = await callFunction("conflict-check", { post_id: proposal.id });
+  if ((agg.error && !agg.data) || (cc.error && !cc.data)) {
+    if (statusEl) statusEl.textContent = "Slot summary is not available right now. This can happen if you opted out of free/busy sharing, if the summary functions are not available, or if you are not an active member of this group — it does not mean the proposal is broken.";
+    renderList("list-slot-summary", [], "No slots to show.");
+    setText("proposal-conflict-status", "");
+    return;
+  }
+  const slots = (agg.data && agg.data.slots) || [];
+  const total = (agg.data && agg.data.total_count !== undefined) ? agg.data.total_count : ((cc.data && cc.data.total_count) || 0);
+  renderList("list-slot-summary", slots.map((s) => formatSlotTime(s.start_at) + " – " + formatSlotTime(s.end_at) + ": " + s.free_count + " of " + total + " sharers free"), "No slots in this window.");
+  if (statusEl) statusEl.textContent = "Hourly slots for this proposal window, counts only. Members who turned off free/busy sharing are not counted.";
+  if (cc.data) {
+    const st = cc.data.status || "checking";
+    const freeCount = cc.data.free_count || 0;
+    let outstandingText = "";
+    const outstandingIds = cc.data.outstanding || [];
+    if (outstandingIds.length > 0) {
+      let names = {};
+      try {
+        const { data: profs } = await client.from("profiles").select("id, display_name").in("id", outstandingIds);
+        for (const pr of (profs || [])) names[pr.id] = pr.display_name;
+      } catch (e) { /* names stay as ids fallback below */ }
+      outstandingText = " Outstanding (not yet answered): " + outstandingIds.map((id) => names[id] || "someone").join(", ") + ".";
+    }
+    if (st === "confirmed") setText("proposal-conflict-status", "Conflict status: confirmed — all sharers are free for the whole window (" + freeCount + " of " + total + ").");
+    else if (st === "conflict") setText("proposal-conflict-status", "Conflict status: conflict — the window does not work for everyone (" + freeCount + " of " + total + " sharers free). Busy names are never shown here." + outstandingText);
+    else setText("proposal-conflict-status", "Conflict status: checking — " + freeCount + " of " + total + " sharers free so far, and the window is not fully covered yet." + outstandingText);
+  } else {
+    setText("proposal-conflict-status", "");
   }
 }
 
@@ -152,6 +295,8 @@ async function loadAll() {
   if (!user) {
     membershipsCache = [];
     postsCache = [];
+    allGroupsPostsCache = [];
+    currentUserId = null;
     selectedGroupId = null;
     selectedProposalId = null;
     renderList("list-groups", [], "Sign in to see your groups (passkey first, where available).");
@@ -166,12 +311,16 @@ async function loadAll() {
   }
 
   // Groups: RLS returns only groups where this user is an active member.
+  // Deleted groups are filtered out here too: a soft-deleted group
+  // must disappear from everyone's list, even though the membership
+  // row itself is still there.
   const { data: memberships } = await client
     .from("group_members")
-    .select("group_id, role, status, groups(name, handle)")
+    .select("group_id, role, status, groups(name, handle, deleted_at)")
     .eq("user_id", user.id)
     .eq("status", "active");
-  membershipsCache = memberships || [];
+  membershipsCache = (memberships || []).filter((m) => !m.groups || !m.groups.deleted_at);
+  currentUserId = user.id;
   if (selectedGroupId && !membershipsCache.find((m) => m.group_id === selectedGroupId)) {
     selectedGroupId = null;
     selectedProposalId = null;
@@ -202,35 +351,44 @@ async function loadAll() {
     if (selectedGroupId) select.value = selectedGroupId;
   }
 
-  // Board + catchup: root posts (parent_id null) for the selected group.
-  postsCache = [];
-  if (selectedGroupId) {
-    const { data: posts } = await client
+  // Catchup scope filter: All groups (default) or one group.
+  // Kept as a filter, not a replacement for the selected group.
+  {
+    const filterSelect = document.getElementById("catchup-group-filter");
+    if (filterSelect) {
+      const prev = catchupFilter;
+      filterSelect.replaceChildren();
+      const allOpt = document.createElement("option"); allOpt.value = "all"; allOpt.textContent = "All groups"; filterSelect.appendChild(allOpt);
+      for (const m of membershipsCache) {
+        const opt = document.createElement("option"); opt.value = m.group_id; opt.textContent = m.groups ? m.groups.name : "(unnamed group)"; filterSelect.appendChild(opt);
+      }
+      catchupFilter = membershipsCache.some((m) => m.group_id === prev) ? prev : "all";
+      filterSelect.value = catchupFilter;
+    }
+  }
+
+  // Board + catchup: posts for EVERY active group (for the combined
+  // catchup), plus the selected group's posts in postsCache for the
+  // Board, transcript, and proposal detail screens.
+  allGroupsPostsCache = [];
+  for (const m of membershipsCache) {
+    const { data: gposts } = await client
       .from("posts")
       .select("id, group_id, author_id, parent_id, type, status, title, body, data, created_at")
-      .eq("group_id", selectedGroupId)
+      .eq("group_id", m.group_id)
       .is("deleted_at", null)
-      .order("status", { ascending: true })
       .order("created_at", { ascending: false })
       .limit(50);
-    postsCache = posts || [];
+    allGroupsPostsCache.push({ group_id: m.group_id, group_name: m.groups ? m.groups.name : "(unnamed group)", posts: gposts || [] });
+  }
+  postsCache = [];
+  if (selectedGroupId) {
+    const found = allGroupsPostsCache.find((g) => g.group_id === selectedGroupId);
+    postsCache = found ? found.posts : [];
   }
   const rootPosts = postsCache.filter((p) => !p.parent_id);
-  renderClickableList("list-posts", rootPosts.map((p) => ({
-    label: "[" + p.status + "] " + (p.title || "(untitled)"),
-    onClick: async () => {
-      selectedProposalId = p.id;
-      await loadAll();
-    },
-  })), "No posts in this group yet.");
-  const confirmed = rootPosts.filter((p) => p.status === "confirmed").map((p) => p.title || "(untitled)");
-  const checking = rootPosts.filter((p) => p.status === "checking").map((p) => p.title || "(untitled)");
-  const conflict = rootPosts.filter((p) => p.status === "conflict").map((p) => p.title || "(untitled)");
-  renderList("list-confirmed", confirmed, "No confirmed plans today/tomorrow in this group.");
-  renderList("list-awaiting-you", checking, "Nothing awaiting you in this group.");
-  renderList("list-awaiting-others", checking, "Nothing awaiting others in this group.");
-  renderList("list-conflicts", conflict, "No conflicts in this group.");
-  renderList("list-quiet", membershipsCache.length > 1 ? ["Other groups: see Groups screen."] : [], "No quiet groups.");
+  renderBoardPosts();
+  renderCatchup();
 
   // Transcript — who said what, oldest first, plain text. Same
   // information the board-proxy transcript action returns to agents,
@@ -285,6 +443,7 @@ async function loadAll() {
         "Ends: " + ((proposal.data && proposal.data.ends_at) || "not recorded"),
         "Budget: " + ((proposal.data && (proposal.data.budget !== undefined && proposal.data.budget !== null ? String(proposal.data.budget) : "not recorded")) || "not recorded"),
       ];
+      if (proposal.data && proposal.data.deadline_at) lines.push("Reply by: " + formatDeadline(proposal.data.deadline_at) + " (display only — this deadline does not send automatic nudges)");
       if (proposal.body) lines.push("Note: " + proposal.body);
       for (const line of lines) {
         const p = document.createElement("p");
@@ -320,6 +479,8 @@ async function loadAll() {
     renderList("list-replies", [], "Select a proposal to see its replies.");
     renderList("list-votes", [], "Select a proposal to see its votes.");
   }
+  // Slot summary for the selected proposal (feature 1).
+  await loadSlotSummary(proposal);
 
   // Settings: members, audit, and my scopes for the selected group.
   if (selectedGroupId) {
@@ -396,9 +557,24 @@ async function loadAll() {
     document.getElementById("scope-photos").checked = scope ? scope.share_photos : false;
     document.getElementById("scope-quiet-start").value = scope && scope.quiet_hours_start ? scope.quiet_hours_start : "";
     document.getElementById("scope-quiet-end").value = scope && scope.quiet_hours_end ? scope.quiet_hours_end : "";
+    updateScopesExplainer(scope);
+    // Group rename/delete (feature 3): Owner only, others see nothing.
+    {
+      const manage = document.getElementById("group-manage");
+      if (manage) {
+        manage.hidden = !(myRole === "Owner" && selectedGroupId);
+        const nameInput = document.getElementById("rename-group-name");
+        if (myRole === "Owner" && selectedGroupId && nameInput && document.activeElement !== nameInput && !nameInput.value) {
+          nameInput.value = selectedGroupName() || "";
+        }
+      }
+    }
   } else {
     renderList("list-members", [], "Select a group to see its members.");
     renderList("list-audit", [], "Select a group to see its audit log.");
+    updateScopesExplainer(null);
+    const manage = document.getElementById("group-manage");
+    if (manage) manage.hidden = true;
   }
   // Muse access: my board tokens (metadata only — the plaintext token
   // is never stored, so it cannot be listed here again).
@@ -513,6 +689,7 @@ async function loadFriends(user) {
   } else {
     const accepted = friends.filter((f) => f.status === "accepted");
     const requests = friends.filter((f) => f.status === "pending");
+    const blocked = friends.filter((f) => f.status === "blocked");
     const friendsUl = document.getElementById("list-friends");
     friendsUl.replaceChildren();
     if (accepted.length === 0) {
@@ -527,7 +704,40 @@ async function loadFriends(user) {
         setText("add-friend-status", delErr ? "Could not remove: " + delErr.message : "Friend removed.");
         await loadAll();
       });
-      li.appendChild(btn); friendsUl.appendChild(li);
+      li.appendChild(btn);
+      // Block (feature 4): status update only, parties only by RLS.
+      // Blocking does NOT remove anyone from shared groups — that is
+      // a separate Owner action in Settings → Members & roles.
+      const blockBtn = document.createElement("button"); blockBtn.type = "button"; blockBtn.textContent = "Block";
+      blockBtn.addEventListener("click", async () => {
+        const { error: upErr } = await client.from("friendships").update({ status: "blocked" }).eq("id", f.id);
+        setText("add-friend-status", upErr ? "Could not block: " + upErr.message : "Friend blocked. They stay in shared groups until an Owner removes them from a group — blocking is not group removal.");
+        await loadAll();
+      });
+      li.appendChild(blockBtn); friendsUl.appendChild(li);
+    }
+    // Blocked list: these friends are hidden from the normal list
+    // above, and can be restored here. Either party may unblock in
+    // V1 (see SKILL.md: friendships record no blocked_by column).
+    {
+      const blockedUl = document.getElementById("list-blocked");
+      if (blockedUl) {
+        blockedUl.replaceChildren();
+        if (blocked.length === 0) {
+          const li = document.createElement("li"); li.textContent = "No blocked friends."; blockedUl.appendChild(li);
+        }
+        for (const f of blocked) {
+          const li = document.createElement("li");
+          li.textContent = (f.username || f.user_id) + " (blocked) ";
+          const unblockBtn = document.createElement("button"); unblockBtn.type = "button"; unblockBtn.textContent = "Unblock";
+          unblockBtn.addEventListener("click", async () => {
+            const { error: upErr } = await client.from("friendships").update({ status: "accepted" }).eq("id", f.id);
+            setText("add-friend-status", upErr ? "Could not unblock: " + upErr.message : "Friend unblocked — they are back in your normal friends list.");
+            await loadAll();
+          });
+          li.appendChild(unblockBtn); blockedUl.appendChild(li);
+        }
+      }
     }
     const reqUl = document.getElementById("list-friend-requests");
     reqUl.replaceChildren();
@@ -713,14 +923,17 @@ document.getElementById("form-create-proposal").addEventListener("submit", async
   if (!user || !selectedGroupId) { alert("Sign in and select a group first."); return; }
   const title = document.getElementById("proposal-title").value.trim();
   if (!title) { alert("Proposal title is required."); return; }
+  const body = document.getElementById("proposal-body") ? document.getElementById("proposal-body").value.trim() : "";
   const venue = document.getElementById("proposal-venue").value.trim();
   const starts = document.getElementById("proposal-starts").value;
   const ends = document.getElementById("proposal-ends").value;
+  const deadline = document.getElementById("proposal-deadline") ? document.getElementById("proposal-deadline").value : "";
   const budgetRaw = document.getElementById("proposal-budget").value;
   const data = {};
   if (venue) data.venue = venue;
   if (starts) data.starts_at = new Date(starts).toISOString();
   if (ends) data.ends_at = new Date(ends).toISOString();
+  if (deadline) data.deadline_at = new Date(deadline).toISOString();
   if (budgetRaw !== "") data.budget = Number(budgetRaw);
   // RLS: posts_insert_contributors requires an active Owner/Admin/
   // Member contributor and author_id = the caller.
@@ -732,6 +945,7 @@ document.getElementById("form-create-proposal").addEventListener("submit", async
       type: "proposal",
       status: "proposed",
       title,
+      body: body || null,
       data,
     })
     .select("id")
@@ -1174,6 +1388,79 @@ document.getElementById("form-group-with-friends").addEventListener("submit", as
     return;
   }
   setText("group-friends-status", "Created group: " + (data.group ? data.group.name : name) + ". Your friends are Members now.");
+  await loadAll();
+});
+
+// --- Board filters (feature 5) + catchup filter (feature 2) ---
+// These only re-render already-loaded posts; they never fetch.
+document.getElementById("board-search").addEventListener("input", renderBoardPosts);
+document.getElementById("board-status-filter").addEventListener("change", renderBoardPosts);
+document.getElementById("board-tag-filter").addEventListener("input", renderBoardPosts);
+document.getElementById("catchup-group-filter").addEventListener("change", (e) => {
+  catchupFilter = e.target.value || "all";
+  renderCatchup();
+});
+
+// --- Proposal templates (feature 6a): prefill only, never submit ---
+function applyTemplate(kind) {
+  const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000);
+  const y = tomorrow.getFullYear(), m = String(tomorrow.getMonth() + 1).padStart(2, "0"), d = String(tomorrow.getDate()).padStart(2, "0");
+  const day = y + "-" + m + "-" + d;
+  const presets = {
+    cafe: { title: "Cafe", starts: day + "T14:00", ends: day + "T16:00" },
+    dinner: { title: "Dinner", starts: day + "T19:00", ends: day + "T21:00" },
+    movie: { title: "Movie", starts: day + "T19:30", ends: day + "T22:00" },
+  };
+  const p = presets[kind];
+  if (!p) return;
+  document.getElementById("proposal-title").value = p.title;
+  document.getElementById("proposal-starts").value = p.starts;
+  document.getElementById("proposal-ends").value = p.ends;
+  setText("template-status", "Template applied for " + p.title.toLowerCase() + " tomorrow (" + p.starts.slice(11) + "–" + p.ends.slice(11) + "). Edit the details, then submit — templates never submit by themselves.");
+}
+document.getElementById("btn-template-cafe").addEventListener("click", () => applyTemplate("cafe"));
+document.getElementById("btn-template-dinner").addEventListener("click", () => applyTemplate("dinner"));
+document.getElementById("btn-template-movie").addEventListener("click", () => applyTemplate("movie"));
+
+// --- Group rename / delete (feature 3, PWA path) ---
+// PWA rename/delete use PostgREST under the Owner policy (groups
+// update/delete Owner only). Unlike the board-proxy rename-group /
+// delete-group actions, the PWA path does NOT write an audit_log row
+// (direct audit insert is not granted to authenticated users) —
+// audit for rename/delete is written when a Muse does it via the
+// proxy. The Owner rule and the soft-delete behaviour are the same.
+document.getElementById("form-rename-group").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (!configured) { alert("Configure Supabase first."); return; }
+  const user = await currentUser();
+  if (!user || !selectedGroupId) { alert("Sign in and select a group first."); return; }
+  const name = document.getElementById("rename-group-name").value.trim();
+  if (!name || name.length > 80) { setText("rename-group-status", "Group name must be 1 to 80 characters."); return; }
+  const handleRaw = document.getElementById("rename-group-handle").value.trim();
+  const update = { name };
+  if (handleRaw) update.handle = handleRaw.toLowerCase();
+  const { error } = await client.from("groups").update(update).eq("id", selectedGroupId);
+  if (error) { setText("rename-group-status", "Could not rename: " + error.message + " (renaming is Owner only, and handles must be unique.)"); return; }
+  setText("rename-group-status", "Group renamed to " + name + ".");
+  await loadAll();
+});
+document.getElementById("btn-delete-group").addEventListener("click", async (e) => {
+  if (!configured) { alert("Configure Supabase first."); return; }
+  const user = await currentUser();
+  if (!user || !selectedGroupId) { alert("Sign in and select a group first."); return; }
+  if (!deleteGroupArmed) {
+    deleteGroupArmed = true;
+    e.target.textContent = "Confirm delete group?";
+    setText("delete-group-status", "Delete this group? This cannot be undone from here — members will lose access, and the group will disappear from everyone's list. Tap the button again to confirm.");
+    return;
+  }
+  deleteGroupArmed = false;
+  e.target.textContent = "Delete group";
+  const { error } = await client.from("groups").update({ deleted_at: new Date().toISOString() }).eq("id", selectedGroupId);
+  if (error) { setText("delete-group-status", "Could not delete: " + error.message + " (deleting is Owner only.)"); return; }
+  selectedGroupId = null;
+  selectedProposalId = null;
+  setText("delete-group-status", "Group deleted. Members no longer have access to it.");
   await loadAll();
 });
 

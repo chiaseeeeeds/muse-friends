@@ -79,6 +79,8 @@
   <section id="screen-catchup" class="screen active">
     <h2>Catchup</h2>
     <p>One list, all groups. Confirmed first, then awaiting you, then awaiting others, then conflicts. Quiet groups are one line: nothing new.</p>
+    <label>Catchup scope <select id="catchup-group-filter"><option value="all">All groups</option></select></label>
+    <p id="catchup-filter-status">Showing all groups. Pick one group above to filter to that group only.</p>
     <div id="catchup-confirmed"><h3>Confirmed today / tomorrow</h3><ul id="list-confirmed"></ul></div>
     <div id="catchup-awaiting-you"><h3>Awaiting your reply</h3><ul id="list-awaiting-you"></ul></div>
     <div id="catchup-awaiting-others"><h3>Awaiting others</h3><ul id="list-awaiting-others"></ul></div>
@@ -127,6 +129,9 @@
     <ul id="list-friends"></ul>
     <h3>Friend requests</h3>
     <ul id="list-friend-requests"></ul>
+    <h3>Blocked</h3>
+    <ul id="list-blocked"></ul>
+    <p><small>Blocking a friend does NOT remove them from shared groups — removing someone from a group is a separate Owner action in Settings → Members &amp; roles. A blocked friend stays out of your normal friends list until you unblock them here.</small></p>
     <h3>Add a friend</h3>
     <form id="form-add-friend">
       <label>Username <input id="friend-username" type="text" placeholder="e.g. girlfriend-username"></label>
@@ -148,16 +153,30 @@
   <section id="screen-board" class="screen">
     <h2>Board</h2>
     <label>Group <select id="board-group"></select></label>
+    <label>Search board <input id="board-search" type="text" placeholder="Search title or note"></label>
+    <label>Status <select id="board-status-filter"><option value="all">All</option><option value="proposed">Proposed</option><option value="confirmed">Confirmed</option><option value="conflict">Conflict</option><option value="checking">Checking</option></select></label>
+    <label>Tag (username, without @) <input id="board-tag-filter" type="text" placeholder="e.g. username"></label>
+    <p id="board-filter-status"><small>Search, status, and tag filters run only over posts already loaded for the selected group — no new request is made.</small></p>
     <ul id="list-posts"></ul>
     <h3>Create a proposal</h3>
+    <p><small>Quick templates prefill the form only — they never submit by themselves. Edit anything before submitting.</small></p>
+    <div>
+      <button id="btn-template-cafe" type="button">Template: Cafe</button>
+      <button id="btn-template-dinner" type="button">Template: Dinner</button>
+      <button id="btn-template-movie" type="button">Template: Movie</button>
+    </div>
+    <p id="template-status"></p>
     <form id="form-create-proposal">
       <label>Title <input id="proposal-title" type="text" placeholder="e.g. Dinner on Saturday"></label>
+      <label>Note (optional) <input id="proposal-body" type="text" placeholder="Short note — mention @username to tag their Muse for auto-check"></label>
       <label>Venue <input id="proposal-venue" type="text"></label>
       <label>Starts <input id="proposal-starts" type="datetime-local"></label>
       <label>Ends <input id="proposal-ends" type="datetime-local"></label>
+      <label>Reply by (optional) <input id="proposal-deadline" type="datetime-local"></label>
       <label>Budget <input id="proposal-budget" type="number" min="0" step="0.01"></label>
       <button type="submit">Create proposal</button>
     </form>
+    <p><small>To tag someone's Muse for auto-check, mention @username in the title or note. A "Reply by" deadline is display only — it is stored on the proposal for Muses and humans to read, and it does not send automatic nudges.</small></p>
     <p id="create-proposal-status"></p>
     <h3>Add availability</h3>
     <form id="form-availability">
@@ -177,6 +196,13 @@
   <section id="screen-proposal" class="screen">
     <h2>Proposal</h2>
     <div id="proposal-detail"><p>Select a proposal from the Board screen.</p></div>
+    <div id="proposal-slot-summary">
+      <h3>Slot summary</h3>
+      <p id="proposal-slot-status">Select a proposal to see its slot summary.</p>
+      <ul id="list-slot-summary"></ul>
+      <p id="proposal-conflict-status"></p>
+      <p><small>Counts only: how many sharers are free per hour slot. This never shows who is busy or why, and members who turned off free/busy sharing are not counted. Outstanding names are shown because those people have not answered yet — busy names are never shown.</small></p>
+    </div>
     <h3>Replies</h3>
     <ul id="list-replies"></ul>
     <form id="form-reply">
@@ -202,6 +228,19 @@
   <section id="screen-settings" class="screen">
     <h2>Settings &amp; Permissions</h2>
     <p>What can this group see about me? Change your own sharing scopes only — you cannot change your own role.</p>
+    <p id="scopes-explainer">Select a group to see what it can and cannot see about you.</p>
+    <div id="group-manage">
+      <h3>Group name &amp; deletion (Owner only)</h3>
+      <form id="form-rename-group">
+        <label>New name <input id="rename-group-name" type="text" placeholder="Current group name"></label>
+        <label>New handle (optional, blank keeps current) <input id="rename-group-handle" type="text" placeholder="e.g. trip-crew"></label>
+        <button type="submit">Rename group</button>
+      </form>
+      <p id="rename-group-status"></p>
+      <button id="btn-delete-group" type="button">Delete group</button>
+      <p id="delete-group-status"></p>
+      <p><small>Deleting a group soft-deletes it: members lose access immediately, and the group disappears from everyone's list. Posts are not hard-deleted in V1, but they are no longer visible through the board. Renaming and deleting here use the same Owner rule as telling your Muse to rename or delete the group.</small></p>
+    </div>
     <form id="form-scopes">
       <label><input type="checkbox" id="scope-free-busy" checked> Share free/busy</label>
       <label><input type="checkbox" id="scope-titles"> Share event titles</label>
