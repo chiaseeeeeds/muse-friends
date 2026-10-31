@@ -187,11 +187,22 @@ serve(async (req: Request) => {
         if (!UUID_RE.test(groupId)) return json({ error: "invalid_group_id" }, 400);
         const m = await requireMember(db, tok, groupId, false);
         if (m instanceof Response) return m;
-        let q = db.from("posts").select("id,group_id,author_id,parent_id,type,status,title,data,updated_at").eq("group_id", groupId).is("deleted_at", null).order("updated_at", { ascending: true });
+        let q = db.from("posts").select("id,group_id,author_id,parent_id,type,status,title,body,data,created_at,updated_at").eq("group_id", groupId).is("deleted_at", null).order("created_at", { ascending: true });
         if (since) q = q.gt("updated_at", since);
         const { data, error } = await q;
         if (error) return json({ error: "invalid_since" }, 400);
-        return json({ posts: data ?? [] });
+        // Include the author's display name, not just a UUID, and
+        // include body. Without body, a chat post is invisible to a
+        // Muse reading the delta: no title, no text, just a type
+        // and a time, so it cannot show who said what.
+        const posts = data ?? [];
+        const authorIds = [...new Set(posts.map((p: { author_id: string }) => p.author_id))];
+        const names: Record<string, string> = {};
+        if (authorIds.length > 0) {
+          const { data: profs } = await db.from("profiles").select("id,display_name").in("id", authorIds);
+          for (const p of profs ?? []) names[p.id] = p.display_name;
+        }
+        return json({ posts: posts.map((p: { author_id: string }) => ({ ...p, author_name: names[p.author_id] ?? null })) });
       }
       if (action === "scopes") {
         const groupId = url.searchParams.get("group_id") ?? "";
@@ -279,13 +290,13 @@ serve(async (req: Request) => {
         group_id: groupId, author_id: tok.user_id,
         parent_id: body.action === "reply" ? body.parent_id : null,
         type: body.action === "reply" ? "reply" : body.action === "chat" ? "chat" : "proposal",
-        status: body.action === "reply" ? "checking" : "proposed",
+        status: body.action === "chat" ? "chat" : body.action === "reply" ? "checking" : "proposed",
         title: typeof body.title === "string" ? body.title.slice(0, 200) : "",
         body: typeof body.body === "string" ? body.body.slice(0, 1000) : null,
         data: typeof body.data === "object" && body.data !== null ? body.data : {},
         tags: [],
       };
-      const { data, error } = await db.from("posts").insert(row).select("id,group_id,author_id,type,status,title,data,updated_at").single();
+      const { data, error } = await db.from("posts").insert(row).select("id,group_id,author_id,type,status,title,body,data,created_at,updated_at").single();
       if (error) return json({ error: "insert_failed" }, 400);
       return json({ post: data }, 201);
     }

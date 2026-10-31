@@ -131,6 +131,13 @@ POST <base>
 ```
 - This is just text with a timestamp. It is not a proposal, it
   has no title, venue, or vote, and it never confirms anything.
+- Canonical post shape, for every reader: `id, group_id,
+  author_id, author_name, type, status, title, body, parent_id,
+  data, created_at, updated_at`. For chat, `type=chat,
+  status=chat, title empty, parent_id null`. Never treat a chat
+  post as a proposal, never show it as "[proposed] (untitled)",
+  and never guess its wording: read `author_name` and `body`
+  from the list, or the transcript line, and show them exactly.
 - In the transcript it appears as `TIME — NAME said: MESSAGE`.
 - A chat message by someone else wakes the other side's
   auto-check even untagged, like a proposal. A chat message is

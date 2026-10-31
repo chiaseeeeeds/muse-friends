@@ -24,6 +24,10 @@ let selectedProposalId = null;
 let membershipsCache = [];
 let postsCache = [];
 let allGroupsPostsCache = [];
+// Canonical author names for loaded posts, resolved once in loadAll
+// so the board list and the transcript show the same who-said-what.
+// A post without a resolved name shows as "someone", never a UUID.
+let postAuthorNames = {};
 let currentUserId = null;
 let catchupFilter = "all";
 let deleteGroupArmed = false;
@@ -110,13 +114,21 @@ function renderBoardPosts() {
     if (tag && !hay.includes("@" + tag)) return false;
     return true;
   });
-  renderClickableList("list-posts", filtered.map((p) => ({
-    label: "[" + p.status + "] " + (p.title || "(untitled)"),
-    onClick: async () => {
-      selectedProposalId = p.id;
-      await loadAll();
-    },
-  })), "No posts in this group yet.");
+  renderClickableList("list-posts", filtered.map((p) => {
+    const who = postAuthorNames[p.author_id] || "someone";
+    const when = p.created_at ? new Date(p.created_at).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "";
+    // Chat is not a proposal: show who said what, never "[proposed] (untitled)".
+    const label = p.type === "chat"
+      ? "chat — " + who + ": " + (p.body || "") + (when ? " (" + when + ")" : "")
+      : "[" + p.status + "] " + (p.title || "(untitled)") + " — " + who + (when ? " (" + when + ")" : "");
+    return {
+      label,
+      onClick: async () => {
+        selectedProposalId = p.id;
+        await loadAll();
+      },
+    };
+  }), "No posts in this group yet.");
   setText("board-filter-status", "Showing " + filtered.length + " of " + rootPosts.length + " posts in this group." + (search || statusFilter !== "all" || tag ? " Filters run over already-loaded posts only." : " Search, status, and tag filters run only over posts already loaded for the selected group — no new request is made."));
 }
 
@@ -387,6 +399,17 @@ async function loadAll() {
     postsCache = found ? found.posts : [];
   }
   const rootPosts = postsCache.filter((p) => !p.parent_id);
+  // Resolve author names before rendering, so the board list shows
+  // who said what, not just a status and a title. Chat posts have
+  // no title, so without this they showed as "[proposed] (untitled)".
+  postAuthorNames = {};
+  {
+    const authorIds = [...new Set(postsCache.map((p) => p.author_id))];
+    if (authorIds.length > 0) {
+      const { data: profs } = await client.from("profiles").select("id, display_name").in("id", authorIds);
+      for (const pr of (profs || [])) postAuthorNames[pr.id] = pr.display_name;
+    }
+  }
   renderBoardPosts();
   renderCatchup();
 
@@ -402,18 +425,14 @@ async function loadAll() {
       } else if (postsCache.length === 0) {
         transcriptEl.textContent = "(Nothing said in this group yet.)";
       } else {
-        const authorIds = [...new Set(postsCache.map((p) => p.author_id))];
-        let names = {};
-        if (authorIds.length > 0) {
-          const { data: profs } = await client.from("profiles").select("id, display_name").in("id", authorIds);
-          for (const pr of (profs || [])) names[pr.id] = pr.display_name;
-        }
+        const names = postAuthorNames;
         const byId = {};
         for (const p of postsCache) byId[p.id] = p;
         const lines = ["Group: " + (selectedGroupName() || "")];
         const sorted = [...postsCache].sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
         for (const p of sorted) {
-          const when = p.created_at ? p.created_at.replace("T", " ").slice(0, 16) : "";
+          // Local time for humans, not a raw UTC string sliced to look local.
+          const when = p.created_at ? new Date(p.created_at).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "";
           const who = names[p.author_id] || "someone";
           if (p.type === "chat") {
             lines.push(when + " — " + who + " said: " + (p.body || ""));
@@ -1007,7 +1026,7 @@ document.getElementById("form-chat").addEventListener("submit", async (e) => {
       group_id: selectedGroupId,
       author_id: user.id,
       type: "chat",
-      status: "proposed",
+      status: "chat",
       body,
     });
   if (error) {
