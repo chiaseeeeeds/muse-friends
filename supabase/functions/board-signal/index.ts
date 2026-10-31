@@ -82,10 +82,14 @@ serve(async (req) => {
     if (!member) return json(ZERO);
 
     const needle = `%@${tag}%`;
+    // Do NOT convert since to ISO here: toISOString() truncates to
+    // milliseconds, so a watermark with microseconds would match
+    // the same post again on the next poll. Pass the original
+    // since string through, with its full precision intact.
     let query = db.from("posts")
       .select("updated_at")
       .eq("group_id", groupId)
-      .gt("updated_at", since.toISOString())
+      .gt("updated_at", sinceRaw)
       .neq("author_id", profile.id);
     if (mode === "proposal") {
       // New proposals or chat messages by others (any), plus tagged posts of any type.
@@ -96,10 +100,19 @@ serve(async (req) => {
     }
     const { data: rows, error } = await query.order("updated_at", { ascending: false });
     if (error || !rows) return json(ZERO);
+    // Return the watermark in Z form, never +00:00. A + in a URL query
+    // decodes to a space, so a detector storing this value verbatim
+    // would send an invalid since and fail every later check with
+    // 400 invalid_since. Z form survives a verbatim round-trip.
+    // Keep full microsecond precision: toISOString() truncates to
+    // milliseconds, which would make the same post count again on
+    // the next poll. Replace the offset suffix instead.
+    const rawLatest = rows.length ? String(rows[0].updated_at) : null;
+    const latest = rawLatest ? rawLatest.replace(/\+00:00$/, "Z") : null;
     return json({
       has_new: rows.length > 0,
       count: rows.length,
-      latest_updated_at: rows.length ? rows[0].updated_at : null,
+      latest_updated_at: latest,
     });
   } catch {
     return json({ error: "internal_error" }, 500);

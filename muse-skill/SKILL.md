@@ -383,6 +383,12 @@ wakes it. Tag activation is therefore tag + poll, not tag + push:
   history, so old tagged posts do not wake the agent on setup.
   On `has_new=true`, update the watermark to
   `latest_updated_at` first (so the same post never wakes twice),
+  after converting it to Z form: never store or send a
+  `+00:00` watermark verbatim, because `+` in a URL query
+  decodes to a space and the next check fails with 400
+  invalid_since. If the signal check fails 3 polls in a row,
+  tell your owner once that auto-check may be broken, instead
+  of staying silent forever on failures.
   then wake with the group, count, latest timestamp, and the old
   `since` range. On any fetch failure, stay silent and log it —
   never wake on an inconclusive fetch.
