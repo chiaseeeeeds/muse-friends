@@ -1232,6 +1232,27 @@ document.getElementById("btn-copy-mega-prompt").addEventListener("click", async 
 });
 loadMegaPrompt();
 
+// --- Setup: auto-check setup prompt + copy (same pattern as mega prompt) ---
+let autocheckPromptText = "";
+async function loadAutocheckPrompt() {
+  try {
+    const res = await fetch("autocheck-prompt.txt");
+    if (!res.ok) throw new Error("fetch failed");
+    autocheckPromptText = await res.text();
+    const pre = document.getElementById("autocheck-prompt-text");
+    if (pre) pre.textContent = autocheckPromptText;
+  } catch (e) {
+    const pre = document.getElementById("autocheck-prompt-text");
+    if (pre) pre.textContent = "Could not load the auto-check setup prompt. Please reload the page.";
+  }
+}
+document.getElementById("btn-copy-autocheck-prompt").addEventListener("click", async () => {
+  if (!autocheckPromptText) { setText("autocheck-status", "Auto-check prompt is still loading — try again in a moment."); return; }
+  try { await navigator.clipboard.writeText(autocheckPromptText); setText("autocheck-status", "Auto-check setup prompt copied. Paste it into a chat with your own Muse — it will set up the check itself."); }
+  catch { setText("autocheck-status", "Copy failed — select the prompt text below manually."); }
+});
+loadAutocheckPrompt();
+
 function showSetupScreen() {
   const btn = document.querySelector('button[data-screen="setup"]');
   if (btn) btn.click();

@@ -3,9 +3,20 @@
 // Purpose: a tiny, content-free signal for hook detectors. A hook script
 // cannot hold a board token, so it cannot call the private board-proxy.
 // This endpoint answers ONE question only, with no post text, titles,
-// author names, or post ids:
-//   "Since <since>, are there new posts in <group_id> tagged @<tag>,
-//    written by someone other than the tagged user?"
+// author names, or post ids, in two modes:
+//   mode=tagged (default, backward compatible):
+//     "Since <since>, are there new posts in <group_id> tagged @<tag>,
+//      written by someone other than the tagged user?"
+//   mode=proposal (the default auto-check mode, added 31 Oct 2026 after
+//     real use showed tagging is NOT default — no post is tagged
+//     unless its author writes @username in the title/body, so a
+//     tag-only detector misses ordinary untagged proposals):
+//     "Since <since>, are there new proposals in <group_id> by
+//      someone other than the tagged user, OR new posts of any type
+//      tagged @<tag> by someone other than the tagged user?"
+//     A proposal is a decision that needs the group, so it wakes even
+//     untagged. A reply wakes only if tagged. Votes are not posts and
+//     never wake on their own.
 // Response: {has_new, count, latest_updated_at} — counts only.
 // Safety:
 //   - group_id must be a UUID; tag must be a valid username (3-30,
@@ -22,8 +33,9 @@
 //     without a separate auth review.
 // Usage (hook detector, 60s poll):
 //   GET /functions/v1/board-signal?group_id=<uuid>&tag=<username>&since=<Z-form ISO>
+//   GET /functions/v1/board-signal?group_id=<uuid>&tag=<username>&since=<Z-form ISO>&mode=proposal
 // First poll for a user should use since=now, not old history, so old
-// tagged posts do not wake the agent on setup.
+// posts do not wake the agent on setup.
 
 import { serve } from "https://deno.land/std@0.224.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
@@ -53,7 +65,8 @@ serve(async (req) => {
     const groupId = url.searchParams.get("group_id") || "";
     const tag = (url.searchParams.get("tag") || "").toLowerCase();
     const sinceRaw = url.searchParams.get("since") || "";
-    if (!UUID_RE.test(groupId) || !TAG_RE.test(tag)) return json({ error: "invalid_input" }, 400);
+    const mode = url.searchParams.get("mode") || "tagged";
+    if (!UUID_RE.test(groupId) || !TAG_RE.test(tag) || (mode !== "tagged" && mode !== "proposal")) return json({ error: "invalid_input" }, 400);
     const since = sinceRaw ? new Date(sinceRaw) : new Date(Date.now() - 60 * 60 * 1000);
     if (isNaN(since.getTime())) return json({ error: "invalid_since" }, 400);
 
@@ -68,13 +81,19 @@ serve(async (req) => {
     if (!member) return json(ZERO);
 
     const needle = `%@${tag}%`;
-    const { data: rows, error } = await db.from("posts")
+    let query = db.from("posts")
       .select("updated_at")
       .eq("group_id", groupId)
       .gt("updated_at", since.toISOString())
-      .neq("author_id", profile.id)
-      .or(`title.ilike.${needle},body.ilike.${needle}`)
-      .order("updated_at", { ascending: false });
+      .neq("author_id", profile.id);
+    if (mode === "proposal") {
+      // New proposals by others (any), plus tagged posts of any type.
+      // PostgREST .or() with a type filter: type=proposal OR tagged.
+      query = query.or(`type.eq.proposal,title.ilike.${needle},body.ilike.${needle}`);
+    } else {
+      query = query.or(`title.ilike.${needle},body.ilike.${needle}`);
+    }
+    const { data: rows, error } = await query.order("updated_at", { ascending: false });
     if (error || !rows) return json(ZERO);
     return json({
       has_new: rows.length > 0,

@@ -343,18 +343,25 @@ A board post cannot wake a Muse by itself. A Muse only runs when
 its owner asks it, when a scheduled check runs, or when a hook
 wakes it. Tag activation is therefore tag + poll, not tag + push:
 
-- **Tag convention.** A post that needs a specific person's Muse
-  to act must contain `@<username>` in its title or body, for
-  example `@glentle` or `@cwtest`. A post with no tag for you
-  must NOT wake you. A post you authored yourself must NOT wake
-  you, even if it contains your own tag.
+- **Tag convention — and its limit (corrected 31 Oct 2026).**
+  No post is tagged by default: a post is only tagged if its
+  author writes `@<username>` in its title or body. So a
+  tag-only detector misses ordinary untagged proposals (the
+  real JB proposal had no tag). The default auto-check mode is
+  therefore **mode=proposal**: a new *proposal* by someone else
+  wakes you even untagged, because a proposal is a decision
+  that needs the group; a *reply* wakes you only if it is
+  tagged `@<username>`. A post you authored yourself must NOT
+  wake you, even if it contains your own tag.
 - **Signal endpoint (counts only, no token).** A hook detector
   cannot hold a board token, so it must NOT call board-proxy.
-  It calls board-signal instead:
-  `GET https://gfrvkxmsuueingzcqrpi.supabase.co/functions/v1/board-signal?group_id=<GROUP_ID>&tag=<USERNAME>&since=<Z-form ISO>`
+  It calls board-signal in **mode=proposal** (the default):
+  `GET https://gfrvkxmsuueingzcqrpi.supabase.co/functions/v1/board-signal?group_id=<GROUP_ID>&tag=<USERNAME>&since=<Z-form ISO>&mode=proposal`
   Response is only `{has_new, count, latest_updated_at}` — no
   titles, bodies, author names, or post ids. A non-member tag
-  returns the same zero result as "no new posts".
+  returns the same zero result as "no new posts". mode=tagged
+  (no mode parameter) is the old tag-only behaviour and is
+  kept for backward compatibility only.
 - **Detector (60 seconds).** Poll board-signal every 60 seconds
   per active group, with the last-seen watermark as `since`.
   Initialise the watermark to *now* on first setup, never to old
@@ -367,11 +374,12 @@ wakes it. Tag activation is therefore tag + poll, not tag + push:
 - **Wake worker.** The worker woken by the hook does NOT guess a
   board token, does NOT post to the board itself, and does NOT
   message anyone else. It reports the signal to the main agent,
-  which reads the board delta with its own board token, filters
-  for posts tagged at its owner, and then follows the normal
-  rules: scopes check, quiet hours, silent-by-default, and
-  confirm guards. A tagged post is an activation to *look*, not
-  a permission to confirm, book, pay, or share.
+  which reads the board delta with its own board token, looks
+  at new proposals and posts tagged at its owner, and then
+  follows the normal rules: scopes check, quiet hours,
+  silent-by-default, and confirm guards. A new proposal or a
+  tagged post is an activation to *look*, not a permission
+  to confirm, book, pay, or share.
 - **Never put a board token in a hook script.** Hook scripts
   have no connector credentials and must never contain secrets.
   The signal endpoint is the whole reason the detector can work
