@@ -356,7 +356,7 @@ wakes it. Tag activation is therefore tag + poll, not tag + push:
 - **Signal endpoint (counts only, no token).** A hook detector
   cannot hold a board token, so it must NOT call board-proxy.
   It calls board-signal in **mode=proposal** (the default):
-  `GET https://gfrvkxmsuueingzcqrpi.supabase.co/functions/v1/board-signal?group_id=<GROUP_ID>&tag=<USERNAME>&since=<Z-form ISO>&mode=proposal`
+  `GET https://msvrajghdjwzrorhqnfb.supabase.co/functions/v1/board-signal?group_id=<GROUP_ID>&tag=<USERNAME>&since=<Z-form ISO>&mode=proposal`
   Response is only `{has_new, count, latest_updated_at}` — no
   titles, bodies, author names, or post ids. A non-member tag
   returns the same zero result as "no new posts". mode=tagged
@@ -388,8 +388,10 @@ wakes it. Tag activation is therefore tag + poll, not tag + push:
 - **Per-user setup.** Each person's Muse must set up its own
   detector, in its own chat, with its owner's approval. One
   person's Muse cannot install a hook into another person's Muse.
-  The other person's setup prompt is in
-  `HER_AUTOCHECK_SETUP.md` (adapt the username and group).
+  Auto-check is now built into the mega prompt itself (Step 5) —
+  there is no separate auto-check prompt to paste. The old
+  standalone file `HER_AUTOCHECK_SETUP.md` is superseded by that
+  step; do not send users a second prompt for auto-check.
 
 ## What NOT to do (V1)
 
