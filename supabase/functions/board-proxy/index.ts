@@ -36,6 +36,7 @@
 //   GET  ?action=scopes&group_id=<uuid>
 //   POST {action:"propose", group_id, title, body?, data?}
 //   POST {action:"reply", group_id, parent_id, title, data?}
+//   POST {action:"chat", group_id, body} — a plain chat message, no title, no proposal, no vote. It appears in the transcript with a timestamp, like a chatbox line.
 //   POST {action:"vote", group_id, post_id, choice}
 //   POST {action:"availability", group_id, start_at, end_at, status}
 //   POST {action:"confirm", post_id}
@@ -232,6 +233,10 @@ serve(async (req: Request) => {
         for (const p of posts ?? []) {
           const when = new Date(p.created_at).toISOString().replace("T", " ").slice(0, 16) + " UTC";
           const who = names[p.author_id] ?? "someone";
+          if (p.type === "chat") {
+            lines.push(`${when} — ${who} said: ${p.body ?? ""}`);
+            continue;
+          }
           const kind = p.type === "proposal" ? "proposed" : "replied";
           const head = p.title ? `${p.title} — ` : "";
           lines.push(`${when} — ${who} ${kind}: ${head}${p.body ?? ""} [${p.status}]`);
@@ -259,11 +264,12 @@ serve(async (req: Request) => {
     // Best-effort only: a failed last_used update must not fail the call.
     touch.then(() => null).catch(() => null);
 
-    if (body.action === "propose" || body.action === "reply") {
+    if (body.action === "propose" || body.action === "reply" || body.action === "chat") {
       const groupId = body.group_id;
       if (typeof groupId !== "string" || !UUID_RE.test(groupId)) return json({ error: "invalid_group_id" }, 400);
       const m = await requireMember(db, tok, groupId, true);
       if (m instanceof Response) return m;
+      if (body.action === "chat" && (typeof body.body !== "string" || body.body.trim() === "")) return json({ error: "invalid_body" }, 400);
       if (body.action === "reply") {
         if (typeof body.parent_id !== "string" || !UUID_RE.test(body.parent_id)) return json({ error: "invalid_parent_id" }, 400);
         const { data: parent } = await db.from("posts").select("id,group_id").eq("id", body.parent_id).maybeSingle();
@@ -272,7 +278,7 @@ serve(async (req: Request) => {
       const row = {
         group_id: groupId, author_id: tok.user_id,
         parent_id: body.action === "reply" ? body.parent_id : null,
-        type: body.action === "reply" ? "reply" : "proposal",
+        type: body.action === "reply" ? "reply" : body.action === "chat" ? "chat" : "proposal",
         status: body.action === "reply" ? "checking" : "proposed",
         title: typeof body.title === "string" ? body.title.slice(0, 200) : "",
         body: typeof body.body === "string" ? body.body.slice(0, 1000) : null,

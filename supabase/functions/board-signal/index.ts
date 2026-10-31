@@ -11,11 +11,12 @@
 //     real use showed tagging is NOT default — no post is tagged
 //     unless its author writes @username in the title/body, so a
 //     tag-only detector misses ordinary untagged proposals):
-//     "Since <since>, are there new proposals in <group_id> by
-//      someone other than the tagged user, OR new posts of any type
-//      tagged @<tag> by someone other than the tagged user?"
+//     "Since <since>, are there new proposals or chat messages in
+//      <group_id> by someone other than the tagged user, OR new posts
+//      of any type tagged @<tag> by someone other than the tagged user?"
 //     A proposal is a decision that needs the group, so it wakes even
-//     untagged. A reply wakes only if tagged. Votes are not posts and
+//     untagged. A chat message is a chatbox line, so it wakes even
+//     untagged too. A reply wakes only if tagged. Votes are not posts and
 //     never wake on their own.
 // Response: {has_new, count, latest_updated_at} — counts only.
 // Safety:
@@ -87,9 +88,9 @@ serve(async (req) => {
       .gt("updated_at", since.toISOString())
       .neq("author_id", profile.id);
     if (mode === "proposal") {
-      // New proposals by others (any), plus tagged posts of any type.
-      // PostgREST .or() with a type filter: type=proposal OR tagged.
-      query = query.or(`type.eq.proposal,title.ilike.${needle},body.ilike.${needle}`);
+      // New proposals or chat messages by others (any), plus tagged posts of any type.
+      // PostgREST .or() with a type filter: type=proposal OR type=chat OR tagged.
+      query = query.or(`type.eq.proposal,type.eq.chat,title.ilike.${needle},body.ilike.${needle}`);
     } else {
       query = query.or(`title.ilike.${needle},body.ilike.${needle}`);
     }

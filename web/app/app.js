@@ -415,6 +415,10 @@ async function loadAll() {
         for (const p of sorted) {
           const when = p.created_at ? p.created_at.replace("T", " ").slice(0, 16) : "";
           const who = names[p.author_id] || "someone";
+          if (p.type === "chat") {
+            lines.push(when + " — " + who + " said: " + (p.body || ""));
+            continue;
+          }
           const kind = p.type === "proposal" ? "proposed" : "replied";
           const head = p.title ? p.title + " — " : "";
           const replyTo = p.parent_id && byId[p.parent_id] ? " (re: " + (byId[p.parent_id].title || "proposal") + ")" : "";
@@ -986,6 +990,33 @@ document.getElementById("form-availability").addEventListener("submit", async (e
     return;
   }
   setText("availability-status", "Availability added (" + status + ").");
+});
+
+// --- Chat: plain message, no proposal ---
+document.getElementById("form-chat").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (!configured) { alert("Configure Supabase first."); return; }
+  const user = await currentUser();
+  if (!user || !selectedGroupId) { alert("Sign in and select a group first."); return; }
+  const input = document.getElementById("chat-body");
+  const body = input ? input.value.trim() : "";
+  if (!body) { alert("Write a message first."); return; }
+  const { error } = await client
+    .from("posts")
+    .insert({
+      group_id: selectedGroupId,
+      author_id: user.id,
+      type: "chat",
+      status: "proposed",
+      body,
+    });
+  if (error) {
+    setText("chat-status", "Could not send message: " + error.message);
+    return;
+  }
+  if (input) input.value = "";
+  setText("chat-status", "Sent.");
+  await loadAll();
 });
 
 // --- Proposal: reply, counter-propose, vote, confirm ---
