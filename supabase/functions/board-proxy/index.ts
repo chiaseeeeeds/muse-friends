@@ -286,6 +286,12 @@ serve(async (req: Request) => {
         const { data: parent } = await db.from("posts").select("id,group_id").eq("id", body.parent_id).maybeSingle();
         if (!parent || parent.group_id !== groupId) return json({ error: "not_found" }, 404);
       }
+      if (body.action === "propose") {
+        const s = body.data?.starts_at, e = body.data?.ends_at;
+        if (typeof s !== "string" || typeof e !== "string" || isNaN(Date.parse(s)) || isNaN(Date.parse(e)) || !(new Date(s) < new Date(e))) {
+          return json({ error: "invalid_window", detail: "propose requires data.starts_at and data.ends_at as ISO times, ends after starts" }, 400);
+        }
+      }
       const row = {
         group_id: groupId, author_id: tok.user_id,
         parent_id: body.action === "reply" ? body.parent_id : null,
@@ -307,8 +313,9 @@ serve(async (req: Request) => {
       if (m instanceof Response) return m;
       if (typeof body.post_id !== "string" || !UUID_RE.test(body.post_id)) return json({ error: "invalid_post_id" }, 400);
       if (!["yes", "maybe", "no", "other"].includes(body.choice)) return json({ error: "invalid_choice" }, 400);
-      const { data: post } = await db.from("posts").select("id,group_id").eq("id", body.post_id).maybeSingle();
+      const { data: post } = await db.from("posts").select("id,group_id,status").eq("id", body.post_id).maybeSingle();
       if (!post || post.group_id !== groupId) return json({ error: "not_found" }, 404);
+      if (post.status === "rejected") return json({ error: "rejected" }, 409);
       const { error } = await db.from("votes").upsert({ post_id: body.post_id, user_id: tok.user_id, choice: body.choice }, { onConflict: "post_id,user_id" });
       if (error) return json({ error: "vote_failed" }, 400);
       return json({ voted: true, post_id: body.post_id, choice: body.choice });
@@ -333,6 +340,7 @@ serve(async (req: Request) => {
       const m = await requireMember(db, tok, post.group_id, true);
       if (m instanceof Response) return m;
       if (post.status === "confirmed") return json({ post_id: post.id, status: "confirmed" });
+      if (post.status === "rejected") return json({ error: "rejected" }, 409);
       const startsAt = post.data?.starts_at;
       const endsAt = post.data?.ends_at;
       if (typeof startsAt !== "string" || typeof endsAt !== "string") return json({ error: "conflict", detail: "proposal has no window to check" }, 409);
@@ -341,6 +349,21 @@ serve(async (req: Request) => {
       const { data: updated, error } = await db.from("posts").update({ status: "confirmed" }).eq("id", post.id).select("id,status").single();
       if (error || !updated) return json({ error: "confirm_failed" }, 400);
       return json({ post_id: updated.id, status: updated.status });
+    }
+    if (body.action === "reject") {
+      if (typeof body.post_id !== "string" || !UUID_RE.test(body.post_id)) return json({ error: "invalid_post_id" }, 400);
+      const { data: post } = await db.from("posts").select("id,group_id,status,type,data").eq("id", body.post_id).maybeSingle();
+      if (!post) return json({ error: "not_found" }, 404);
+      const m = await requireMember(db, tok, post.group_id, true);
+      if (m instanceof Response) return m;
+      if (post.type !== "proposal") return json({ error: "not_a_proposal" }, 400);
+      if (post.status === "rejected") return json({ post_id: post.id, status: "rejected" });
+      if (post.status === "confirmed") return json({ error: "already_confirmed" }, 409);
+      const data = { ...(post.data ?? {}) };
+      if (typeof body.reason === "string" && body.reason.trim()) data.rejected_reason = body.reason.slice(0, 500);
+      const { data: updated, error } = await db.from("posts").update({ status: "rejected", data }).eq("id", post.id).select("id,group_id,author_id,type,status,title,body,data,created_at,updated_at").single();
+      if (error || !updated) return json({ error: "reject_failed" }, 400);
+      return json({ post: updated }, 200);
     }
     if (body.action === "conflict-check") {
       let groupId = body.group_id, startAt = body.start_at, endAt = body.end_at, postId: string | null = null;
