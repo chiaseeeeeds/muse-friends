@@ -1,92 +1,114 @@
-/* Muse Friends app — elegant, lightweight, mobile-first. System fonts only,
-   one small file, no framework. Palette: warm paper, ink, one deep-green accent. */
+/* Muse Friends app — calm, exact, a little warm. Paper and quiet
+   rooms: warm neutrals, one deep-green accent. System fonts only,
+   one small file, no framework.
+   Unslop pass, 6 Nov 2026: spacing on the 4px grid, quiet chrome,
+   accent used rarely, plain copy, no pills, no glow.
+   Credit: unslop by Damir Sokolovsky (@heydamir), CC BY 4.0. */
 :root {
-  --paper: #f7f5f1; --card: #ffffff; --ink: #1d1a16; --muted: #6b645a;
-  --line: #e6e0d6; --accent: #2f5d50; --accent-soft: #e6efeb;
+  --paper: #f7f5f1; --card: #fdfbf7; --ink: #1f1b16; --secondary: #5e554a; --muted: #6b645a;
+  --line: #e6e0d6; --accent: #2f5d50; --accent-dark: #265046; --accent-soft: #e6efeb;
+  --raised: #f4efe8;
   --warn: #8a2b2b; --warn-soft: #f9e8e8; --radius: 14px;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
 }
 * { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; }
 body {
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  margin: 0 auto; max-width: 760px; padding: 0 1rem 3rem;
+  margin: 0 auto; max-width: 760px; padding: 0 16px 48px;
   line-height: 1.6; color: var(--ink); background: var(--paper);
 }
-header { padding: 1.25rem 0 0.5rem; }
-header h1 { margin: 0 0 0.25rem; font-size: 1.7rem; letter-spacing: -0.02em; }
-.app-note { color: var(--muted); font-size: 0.9rem; margin: 0 0 0.75rem; }
+header { padding: 20px 0 8px; }
+header h1 { margin: 0 0 4px; font-size: 1.7rem; font-weight: 500; letter-spacing: 0; }
+.app-note { color: var(--muted); font-size: 0.9rem; margin: 0 0 12px; }
 .app-note a, main a, footer a { color: var(--accent); }
 .notice {
   font-size: 0.88rem; color: var(--muted); background: var(--card);
-  border: 1px solid var(--line); border-radius: var(--radius); padding: 0.75rem 1rem;
+  border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 16px;
 }
 .notice.warn { border-color: var(--warn); color: var(--warn); background: var(--warn-soft); }
-h2 { font-size: 1.35rem; letter-spacing: -0.01em; margin: 1.5rem 0 0.5rem; }
-h3 { font-size: 1.05rem; margin: 1.25rem 0 0.25rem; }
+h2 { font-size: 1.35rem; font-weight: 500; letter-spacing: 0; margin: 24px 0 8px; }
+h3 { font-size: 1.05rem; font-weight: 500; margin: 20px 0 4px; }
 /* Sticky top nav: always reachable on a phone, scrolls sideways if needed. */
 nav {
-  position: sticky; top: 0; z-index: 10; display: flex; gap: 0.4rem;
-  overflow-x: auto; padding: 0.6rem 0; margin: 0.5rem 0 1rem;
+  position: sticky; top: 0; z-index: 10; display: flex; gap: 8px;
+  overflow-x: auto; padding: 8px 0; margin: 8px 0 16px;
   background: var(--paper); border-bottom: 1px solid var(--line);
 }
 nav button {
-  flex: 0 0 auto; min-height: 44px; padding: 0.5rem 0.9rem; border-radius: 999px;
+  flex: 0 0 auto; min-height: 44px; padding: 8px 16px; border-radius: 10px;
   border: 1px solid var(--line); background: var(--card); color: var(--ink); font-size: 0.95rem;
+  transition: background-color 150ms var(--ease), border-color 150ms var(--ease), color 150ms var(--ease);
 }
-nav button.active { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 650; }
+nav button.active { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 600; }
 .screen { display: none; }
 .screen.active { display: block; }
 section > .card, .welcome {
   background: var(--card); border: 1px solid var(--line);
-  border-radius: var(--radius); padding: 1rem 1.1rem; margin: 1rem 0;
+  border-radius: var(--radius); padding: 16px 20px; margin: 16px 0;
 }
-ul { padding-left: 1.25rem; }
-li { margin-bottom: 0.35rem; }
-label { display: block; margin: 0.6rem 0; font-weight: 550; }
+ul { padding-left: 20px; }
+li { margin-bottom: 8px; }
+label { display: block; margin: 8px 0; font-weight: 500; }
 input, select {
-  display: block; width: 100%; min-height: 44px; margin-top: 0.3rem;
-  padding: 0.55rem 0.75rem; font: inherit; color: var(--ink);
-  border: 1px solid var(--line); border-radius: 10px; background: #fff;
+  display: block; width: 100%; min-height: 44px; margin-top: 4px;
+  padding: 8px 12px; font: inherit; color: var(--ink);
+  border: 1px solid var(--line); border-radius: 10px; background: var(--card);
 }
-input[type="checkbox"] { display: inline-block; width: auto; min-height: auto; margin: 0 0.4rem 0 0; vertical-align: middle; }
+input[type="checkbox"] { display: inline-block; width: auto; min-height: auto; margin: 0 8px 0 0; vertical-align: middle; }
 input[type="time"] { display: inline-block; width: auto; }
 button { cursor: pointer; font: inherit; }
 button:not(nav button):not([data-setup-step]) {
-  min-height: 44px; padding: 0.55rem 1rem; border-radius: 10px;
-  border: 1px solid var(--accent); background: var(--accent); color: #fff; font-weight: 600;
+  min-height: 44px; padding: 8px 16px; border-radius: 10px;
+  border: 1px solid var(--accent); background: var(--accent); color: #fff; font-weight: 500;
+  transition: background-color 150ms var(--ease), border-color 150ms var(--ease), color 150ms var(--ease);
 }
+button:not(nav button):not([data-setup-step]):hover { background: var(--accent-dark); border-color: var(--accent-dark); }
 button:not(nav button):not([data-setup-step]):disabled { opacity: 0.55; cursor: default; }
+/* Secondary actions: quiet surface, hairline border, no accent fill.
+   The accent marks the one primary action per screen, nothing else. */
+button.btn-secondary {
+  background: var(--card); color: var(--ink); border: 1px solid var(--line);
+}
+button.btn-secondary:hover { background: var(--raised); border-color: var(--line); }
 button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible {
   outline: 3px solid var(--accent); outline-offset: 2px;
 }
-/* Status lines: clearly visible, neutral by default (app.js sets text only,
-   not success/error classes, so we never colour a message as success
-   when it might be an error). */
+/* Status lines: quiet card surface, never coloured as success or
+   error — app.js sets text only, so the style must not claim a
+   meaning the text does not carry. */
 [id$="-status"], #setup-next {
-  background: var(--accent-soft); border-left: 4px solid var(--accent);
-  border-radius: 8px; padding: 0.6rem 0.85rem; color: var(--ink);
+  background: var(--card); border: 1px solid var(--line);
+  border-radius: 8px; padding: 10px 12px; color: var(--ink); font-size: 0.9rem;
 }
 [id$="-status"]:empty { display: none; }
+/* G3 live lines: quiet meta text, no box at all. They say the board
+   is alive; they are not a status to act on. */
+#board-live-status, #board-updated-at {
+  background: none; border: none; padding: 4px 0; margin: 0;
+  color: var(--muted); font-size: 0.85rem;
+}
 /* Setup progress: five tappable steps, wrapping gracefully on a phone. */
 .setup-progress {
-  list-style: none; padding: 0; margin: 1rem 0; display: flex; flex-wrap: wrap; gap: 0.4rem;
+  list-style: none; padding: 0; margin: 16px 0; display: flex; flex-wrap: wrap; gap: 8px;
 }
 .setup-progress li { margin: 0; }
 .setup-progress button[data-setup-step] {
-  min-height: 44px; padding: 0.5rem 0.8rem; border-radius: 999px;
+  min-height: 44px; padding: 8px 12px; border-radius: 10px;
   border: 1px solid var(--line); background: var(--card); color: var(--ink); font-size: 0.9rem;
+  transition: background-color 150ms var(--ease), border-color 150ms var(--ease), color 150ms var(--ease);
 }
 .setup-progress button[data-setup-step].current {
-  background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 650;
+  background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 600;
 }
 pre {
-  white-space: pre-wrap; word-break: break-word; background: #fff;
-  border: 1px solid var(--line); border-radius: var(--radius); padding: 1rem;
+  white-space: pre-wrap; word-break: break-word; background: var(--card);
+  border: 1px solid var(--line); border-radius: var(--radius); padding: 16px;
   max-height: 60vh; overflow: auto; font-size: 0.9rem;
 }
-footer { margin-top: 2.5rem; font-size: 0.88rem; color: var(--muted); border-top: 1px solid var(--line); padding-top: 1rem; }
+footer { margin-top: 40px; font-size: 0.88rem; color: var(--muted); border-top: 1px solid var(--line); padding-top: 16px; }
 @media (min-width: 640px) {
-  body { padding: 0 1.5rem 4rem; }
+  body { padding: 0 24px 64px; }
   header h1 { font-size: 2rem; }
 }
 @media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; } }

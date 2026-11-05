@@ -6,7 +6,7 @@
 <title>Muse Friends — App</title>
 <meta name="description" content="A minimal, group-first scheduling board. Muse chat is the primary interface; this page is the human-readable memory.">
 <link rel="manifest" href="manifest.json">
-<meta name="theme-color" content="#111111">
+<meta name="theme-color" content="#f7f5f1">
 <link rel="stylesheet" href="style.css">
 <!-- Supabase JS via CDN. Anon/publishable key ONLY. -->
 <!-- NEVER put a service-role / secret key in this file, in app.js, or in any frontend file. -->
@@ -22,7 +22,7 @@
 
 <section id="auth">
   <h2>Sign in</h2>
-  <p id="auth-status">Not signed in. Test phase: sign in with a username, not an email.</p>
+  <p id="auth-status">Loading…</p>
   <form id="form-auth">
     <label>Username <input id="auth-username" type="text" autocomplete="username" placeholder="e.g. testuser1"></label>
     <label>Password <input id="auth-password" type="password" autocomplete="current-password"></label>
@@ -159,13 +159,18 @@
     <label>Status <select id="board-status-filter"><option value="all">All</option><option value="proposed">Proposed</option><option value="confirmed">Confirmed</option><option value="conflict">Conflict</option><option value="checking">Checking</option><option value="chat">Chat</option><option value="rejected">Rejected</option></select></label>
     <label>Tag (username, without @) <input id="board-tag-filter" type="text" placeholder="e.g. username"></label>
     <p id="board-filter-status"><small>Search, status, and tag filters run only over posts already loaded for the selected group — no new request is made.</small></p>
+    <div>
+      <button id="btn-refresh-board" type="button" class="btn-secondary">Refresh board</button>
+    </div>
+    <p id="board-live-status">Live updates off — tap Refresh to check for changes.</p>
+    <p id="board-updated-at">Not updated yet.</p>
     <ul id="list-posts"></ul>
     <h3>Create a proposal</h3>
     <p><small>Quick templates prefill the form only — they never submit by themselves. Edit anything before submitting.</small></p>
     <div>
-      <button id="btn-template-cafe" type="button">Template: Cafe</button>
-      <button id="btn-template-dinner" type="button">Template: Dinner</button>
-      <button id="btn-template-movie" type="button">Template: Movie</button>
+      <button id="btn-template-cafe" type="button" class="btn-secondary">Template: Cafe</button>
+      <button id="btn-template-dinner" type="button" class="btn-secondary">Template: Dinner</button>
+      <button id="btn-template-movie" type="button" class="btn-secondary">Template: Movie</button>
     </div>
     <p id="template-status"></p>
     <form id="form-create-proposal">
@@ -222,17 +227,17 @@
     <ul id="list-votes"></ul>
     <div>
       <button id="btn-vote-yes" type="button">Vote yes</button>
-      <button id="btn-vote-maybe" type="button">Vote maybe</button>
-      <button id="btn-vote-no" type="button">Vote no</button>
+      <button id="btn-vote-maybe" type="button" class="btn-secondary">Vote maybe</button>
+      <button id="btn-vote-no" type="button" class="btn-secondary">Vote no</button>
     </div>
     <p id="proposal-status"></p>
     <div>
-      <button id="btn-confirm" type="button">Confirm (only if your own Muse/user confirmed)</button>
-      <button id="btn-counter" type="button">Counter-propose</button>
+      <button id="btn-confirm" type="button">Confirm</button>
+      <button id="btn-counter" type="button" class="btn-secondary">Counter-propose</button>
     </div>
     <div>
       <label>Reject reason (optional) <input id="reject-reason" type="text" placeholder="Why not — optional"></label>
-      <button id="btn-reject" type="button">Reject</button>
+      <button id="btn-reject" type="button" class="btn-secondary">Reject</button>
     </div>
     <p><small>Confirming here runs the server conflict check first — it only confirms when everyone sharing free/busy is free for the whole window. Rejecting closes the proposal as rejected, with your reason saved on it; a rejected proposal cannot be voted on or confirmed afterwards. Confirming and rejecting here change board status only. They do not book, pay, or message anyone else — those actions always need human approval. Counter-propose sends the reply box above as a reply prefixed with "[Counter-proposal]".</small></p>
   </section>

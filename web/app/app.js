@@ -32,6 +32,40 @@ let currentUserId = null;
 let catchupFilter = "all";
 let deleteGroupArmed = false;
 
+// --- G3: realtime / refresh state ---
+// Realtime is the live path; polling is the fallback and the safety
+// net. loadSeq guards rendering: an older load that finishes late
+// must never overwrite a newer load's screens (the mixed-data bug
+// from the G1 browser test). loadAll() itself is coalesced — see the
+// wrapper below loadAllInner.
+let realtimeChannel = null;
+let realtimeStatus = "off"; // off | live | polling
+let pollingTimer = null;
+let refreshTimer = null;
+let loadSeq = 0;
+let loadRunning = false;
+let pendingRefresh = false;
+let lastRefreshAt = null;
+
+// Selected group, remembered across reloads (per user). G1 finding:
+// a reload silently reset the group to the first membership (gf & me),
+// which risks posting to the real group while looking at testgroup.
+// The stored value is {user_id, group_id}; a different user on the
+// same browser never reuses it.
+const SELECTED_GROUP_KEY = "muse-friends.selected-group";
+function rememberSelectedGroup(userId, groupId) {
+  try { if (window.localStorage) window.localStorage.setItem(SELECTED_GROUP_KEY, JSON.stringify({ user_id: userId, group_id: groupId })); } catch (e) { /* selection just won't survive a reload */ }
+}
+function restoreSelectedGroup(userId) {
+  try {
+    if (!window.localStorage) return null;
+    const raw = window.localStorage.getItem(SELECTED_GROUP_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && parsed.user_id === userId && typeof parsed.group_id === "string" ? parsed.group_id : null;
+  } catch (e) { return null; }
+}
+
 // --- screen switching (Setup + Friends + board screens, V1) ---
 document.querySelectorAll("nav button").forEach((btn) => {
   btn.addEventListener("click", () => {
@@ -125,6 +159,13 @@ function renderBoardPosts() {
       label,
       onClick: async () => {
         selectedProposalId = p.id;
+        // G3: clear the old proposal's detail first, so a slow load
+        // never shows the previous proposal's title with the new
+        // proposal's slot summary or votes (the mixed-data bug).
+        const detailEl = document.getElementById("proposal-detail");
+        if (detailEl) detailEl.textContent = "Loading proposal…";
+        renderList("list-replies", [], "Loading replies…");
+        renderList("list-votes", [], "Loading votes…");
         await loadAll();
       },
     };
@@ -194,8 +235,13 @@ function updateScopesExplainer(scope) {
 // functions. NEVER renders who is busy or why: conflicts[] from
 // conflict-check (user ids) are deliberately ignored, and only
 // outstanding (not-yet-answered) names are shown.
-async function loadSlotSummary(proposal) {
+async function loadSlotSummary(proposal, seq) {
+  // G3: seq is the loadAll() sequence that asked for this summary.
+  // If a newer load has started since, this summary is stale and
+  // must not render — it would overwrite the newer load's numbers.
+  const stale = () => seq !== undefined && seq !== loadSeq;
   const statusEl = document.getElementById("proposal-slot-status");
+  if (stale()) return;
   if (!proposal || !proposal.data || !proposal.data.starts_at || !proposal.data.ends_at) {
     if (statusEl) statusEl.textContent = "Select a proposal with a start and end time to see its slot summary.";
     renderList("list-slot-summary", [], "No slots to show.");
@@ -205,6 +251,7 @@ async function loadSlotSummary(proposal) {
   if (statusEl) statusEl.textContent = "Loading slot summary…";
   const agg = await callFunction("aggregated-availability", { group_id: selectedGroupId, start_at: proposal.data.starts_at, end_at: proposal.data.ends_at, slot_minutes: 60 });
   const cc = await callFunction("conflict-check", { post_id: proposal.id });
+  if (stale()) return;
   if ((agg.error && !agg.data) || (cc.error && !cc.data)) {
     if (statusEl) statusEl.textContent = "Slot summary is not available right now. This can happen if you opted out of free/busy sharing, if the summary functions are not available, or if you are not an active member of this group — it does not mean the proposal is broken.";
     renderList("list-slot-summary", [], "No slots to show.");
@@ -410,7 +457,14 @@ function selectedGroupName() {
 
 // --- data loading (RLS does the permission work; this code only queries
 //     groups/posts the signed-in user is an active member of) ---
-async function loadAll() {
+// G3: loadAllInner is the real loader; loadAll() below is a wrapper
+// that coalesces concurrent refreshes. Every load takes a sequence
+// number (mySeq); any render step whose seq is no longer current
+// aborts, so an older load finishing late cannot overwrite a newer
+// load's screens.
+async function loadAllInner() {
+  const mySeq = ++loadSeq;
+  const seqStale = () => mySeq !== loadSeq;
   if (!configured) {
     document.getElementById("config-notice").hidden = false;
     renderList("list-confirmed", [], "Configure Supabase to see confirmed plans.");
@@ -428,6 +482,9 @@ async function loadAll() {
   }
   const user = await currentUser();
   if (!user) {
+    // G3: genuinely signed out — stop the live listener and polling
+    // too, so a signed-out tab never keeps refreshing.
+    teardownRealtime();
     membershipsCache = [];
     postsCache = [];
     allGroupsPostsCache = [];
@@ -460,9 +517,19 @@ async function loadAll() {
     selectedGroupId = null;
     selectedProposalId = null;
   }
-  if (!selectedGroupId && membershipsCache.length > 0) {
-    selectedGroupId = membershipsCache[0].group_id;
+  if (!selectedGroupId) {
+    // G3: restore the group this user last looked at, if it is still
+    // one of their groups. Only if there is none stored do we fall
+    // back to the first membership — a reload must never silently
+    // drop you back into the first group.
+    const stored = restoreSelectedGroup(user.id);
+    if (stored && membershipsCache.find((m) => m.group_id === stored)) {
+      selectedGroupId = stored;
+    } else if (membershipsCache.length > 0) {
+      selectedGroupId = membershipsCache[0].group_id;
+    }
   }
+  if (selectedGroupId) rememberSelectedGroup(user.id, selectedGroupId);
   renderClickableList("list-groups", membershipsCache.map((m) => ({
     label: (m.groups ? m.groups.name : "(unnamed group)") + " (" + m.role + ")" + (m.groups && m.groups.handle ? " — " + m.groups.handle : ""),
     onClick: async () => {
@@ -504,9 +571,11 @@ async function loadAll() {
 
   // Board + catchup: posts for EVERY active group (for the combined
   // catchup), plus the selected group's posts in postsCache for the
-  // Board, transcript, and proposal detail screens.
-  allGroupsPostsCache = [];
-  for (const m of membershipsCache) {
+  // Board, transcript, and proposal detail screens. G3: fetch the
+  // groups in parallel instead of one at a time, so a refresh is
+  // noticeably faster — a slow refresh is what made the old screens
+  // look stale.
+  allGroupsPostsCache = await Promise.all(membershipsCache.map(async (m) => {
     const { data: gposts } = await client
       .from("posts")
       .select("id, group_id, author_id, parent_id, type, status, title, body, data, created_at")
@@ -514,8 +583,9 @@ async function loadAll() {
       .is("deleted_at", null)
       .order("created_at", { ascending: false })
       .limit(50);
-    allGroupsPostsCache.push({ group_id: m.group_id, group_name: m.groups ? m.groups.name : "(unnamed group)", posts: gposts || [] });
-  }
+    return { group_id: m.group_id, group_name: m.groups ? m.groups.name : "(unnamed group)", posts: gposts || [] };
+  }));
+  if (seqStale()) return;
   postsCache = [];
   if (selectedGroupId) {
     const found = allGroupsPostsCache.find((g) => g.group_id === selectedGroupId);
@@ -572,6 +642,9 @@ async function loadAll() {
   }
 
   // Proposal detail + replies + votes for the selected proposal.
+  // G3: if a newer load has started, stop here — rendering this
+  // proposal's detail from an older load is the mixed-data bug.
+  if (seqStale()) return;
   const proposal = postsCache.find((p) => p.id === selectedProposalId) || null;
   const detailEl = document.getElementById("proposal-detail");
   if (detailEl) {
@@ -589,6 +662,9 @@ async function loadAll() {
         "Ends: " + ((proposal.data && proposal.data.ends_at) || "not recorded"),
         "Budget: " + ((proposal.data && (proposal.data.budget !== undefined && proposal.data.budget !== null ? String(proposal.data.budget) : "not recorded")) || "not recorded"),
       ];
+      // G3: the reject reason was saved by G1 but never shown
+      // anywhere — a rejection's reason is part of the board state.
+      if (proposal.status === "rejected" && proposal.data && proposal.data.rejected_reason) lines.push("Reject reason: " + proposal.data.rejected_reason);
       if (proposal.data && proposal.data.deadline_at) lines.push("Reply by: " + formatDeadline(proposal.data.deadline_at) + " (display only — this deadline does not send automatic nudges)");
       if (proposal.body) lines.push("Note: " + proposal.body);
       for (const line of lines) {
@@ -626,9 +702,12 @@ async function loadAll() {
     renderList("list-votes", [], "Select a proposal to see its votes.");
   }
   // Slot summary for the selected proposal (feature 1).
-  await loadSlotSummary(proposal);
+  // G3: pass this load's sequence so a stale summary never renders.
+  if (!seqStale()) await loadSlotSummary(proposal, mySeq);
+  if (seqStale()) return;
 
   // Settings: members, audit, and my scopes for the selected group.
+  if (seqStale()) return;
   if (selectedGroupId) {
     const { data: members } = await client
       .from("group_members")
@@ -815,6 +894,123 @@ async function loadAll() {
     }
   }
   await loadFriends(user);
+  // G3: this load finished current — stamp it, and make sure the
+  // live listener is running for this session.
+  lastRefreshAt = new Date();
+  updateBoardUpdatedAt();
+  setupRealtime();
+}
+
+// --- G3: realtime / refresh ---
+// One live channel for the whole session: any post or vote change
+// the signed-in user is allowed to see (RLS already limits events
+// to their groups, so no group filter is needed — Catchup for other
+// groups updates too). Every event just schedules a debounced
+// refresh; the refresh itself is the same loadAll() the buttons use,
+// so live updates and manual refreshes can never disagree.
+function updateLiveStatus() {
+  const el = document.getElementById("board-live-status");
+  if (!el) return;
+  if (realtimeStatus === "live") el.textContent = "Live updates on — the board refreshes itself when something changes.";
+  else if (realtimeStatus === "polling") el.textContent = "Live updates unavailable — checking for changes every 30 seconds instead.";
+  else el.textContent = "Live updates off — tap Refresh to check for changes.";
+}
+function updateBoardUpdatedAt() {
+  const el = document.getElementById("board-updated-at");
+  if (!el) return;
+  el.textContent = lastRefreshAt ? ("Last updated " + lastRefreshAt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }) + ".") : "Not updated yet.";
+}
+function setupRealtime() {
+  if (!configured || !client || !currentUserId) return;
+  if (realtimeChannel) return; // one channel per session is enough
+  updateLiveStatus();
+  let subscribed = false;
+  try {
+    realtimeChannel = client
+      .channel("board-live")
+      .on("postgres_changes", { event: "*", schema: "public", table: "posts" }, () => scheduleRefresh("board changed"))
+      .on("postgres_changes", { event: "*", schema: "public", table: "votes" }, () => scheduleRefresh("vote changed"))
+      .subscribe((status) => {
+        if (status === "SUBSCRIBED") {
+          subscribed = true;
+          realtimeStatus = "live";
+          // Safety net while live: a missed event still gets caught
+          // by a once-a-minute check, so the board can never go
+          // silently stale.
+          startPolling(60);
+          updateLiveStatus();
+        } else if (status === "TIMED_OUT" || status === "CLOSED" || status === "CHANNEL_ERROR") {
+          realtimeStatus = "polling";
+          startPolling(30);
+          updateLiveStatus();
+        }
+      });
+    // If the channel never reports subscribed, do not wait forever:
+    // fall back to polling so the board still refreshes itself.
+    setTimeout(() => {
+      if (!subscribed && realtimeChannel) {
+        realtimeStatus = "polling";
+        startPolling(30);
+        updateLiveStatus();
+      }
+    }, 6000);
+  } catch (e) {
+    realtimeStatus = "polling";
+    startPolling(30);
+    updateLiveStatus();
+  }
+}
+function teardownRealtime() {
+  if (realtimeChannel) {
+    try { client.removeChannel(realtimeChannel); } catch (e) { /* already gone */ }
+    realtimeChannel = null;
+  }
+  realtimeStatus = "off";
+  stopPolling();
+  updateLiveStatus();
+}
+// Polling fallback / safety net: check every `seconds` seconds
+// while the tab is visible and the user is signed in. 30 seconds
+// when live updates are unavailable; 60 seconds as a safety net
+// while live, so a missed live event can never leave the board
+// stale for long.
+function startPolling(seconds) {
+  stopPolling();
+  pollingTimer = setInterval(() => {
+    if (document.visibilityState === "visible" && currentUserId) scheduleRefresh("poll");
+  }, seconds * 1000);
+}
+function stopPolling() {
+  if (pollingTimer) { clearInterval(pollingTimer); pollingTimer = null; }
+}
+// Debounced refresh: a burst of board events (a proposal plus its
+// first reply, for example) becomes one refresh, 400ms after the
+// last event — never a reload storm.
+function scheduleRefresh(reason) {
+  if (refreshTimer) clearTimeout(refreshTimer);
+  refreshTimer = setTimeout(() => {
+    refreshTimer = null;
+    loadAll();
+  }, 400);
+}
+// A refresh asked for while one is running waits and runs once
+// afterwards, instead of stacking up two full loads.
+async function loadAll() {
+  if (loadRunning) { pendingRefresh = true; return; }
+  loadRunning = true;
+  try { await loadAllInner(); }
+  finally {
+    loadRunning = false;
+    if (pendingRefresh) { pendingRefresh = false; scheduleRefresh("queued refresh"); }
+  }
+}
+if (typeof document !== "undefined" && document.addEventListener) {
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && currentUserId) scheduleRefresh("back in view");
+  });
+  window.addEventListener("focus", () => {
+    if (currentUserId) scheduleRefresh("window focused");
+  });
 }
 
 // --- Friends: list, requests, add, remove, make a group with friends.
@@ -1059,6 +1255,13 @@ document.getElementById("form-join-group").addEventListener("submit", async (e) 
 document.getElementById("board-group").addEventListener("change", async (e) => {
   selectedGroupId = e.target.value || null;
   selectedProposalId = null;
+  await loadAll();
+});
+
+// G3: manual refresh — re-checks the board right now. The same
+// loadAll() the live updates use, so it can never disagree with them.
+document.getElementById("btn-refresh-board").addEventListener("click", async () => {
+  setText("board-updated-at", "Checking for changes…");
   await loadAll();
 });
 
@@ -1444,7 +1647,7 @@ document.querySelectorAll("[data-setup-step]").forEach((b) => {
   b.addEventListener("click", () => {
     setSetupStep(b.dataset.setupStep);
     const target = document.getElementById("setup-step-" + b.dataset.setupStep);
-    if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });
+    if (target) target.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
   });
 });
 
@@ -1656,5 +1859,29 @@ document.getElementById("btn-delete-group").addEventListener("click", async (e) 
   await loadAll();
 });
 
-loadAll();
-refreshAuthStatus();
+// G3: boot — wait for the session before deciding signed-in vs
+// signed-out. The old code called loadAll() immediately, and on a
+// fresh page load the session had not restored yet, so the app
+// briefly rendered the signed-out empty screens ("Not signed in")
+// before the session arrived. Now the status line says "Loading…"
+// until the session is known, and sign-in/sign-out changes re-load.
+async function boot() {
+  if (!configured || !client) {
+    await refreshAuthStatus();
+    await loadAll();
+    return;
+  }
+  setAuthStatus("Loading…");
+  client.auth.onAuthStateChange((event) => {
+    if (event === "SIGNED_IN") {
+      refreshAuthStatus();
+      scheduleRefresh("signed in");
+    } else if (event === "SIGNED_OUT") {
+      refreshAuthStatus();
+      loadAll();
+    }
+  });
+  await refreshAuthStatus();
+  await loadAll();
+}
+boot();
