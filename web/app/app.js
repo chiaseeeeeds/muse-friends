@@ -262,6 +262,129 @@ async function callFunction(slug, body) {
   return { data, error: null };
 }
 
+// --- G1: PWA board writes go through board-proxy (2026-11-06) ---
+// Before G1 the PWA wrote posts/votes/availability direct to
+// PostgREST, bypassing every server guard: a proposal needed no
+// slot, confirm ran no conflict-check, and a rejected proposal
+// could be confirmed. Board-proxy enforces all of that — but it
+// authenticates with a board token, NOT a Supabase session JWT, so
+// the PWA cannot call it with the signed-in session.
+// The PWA therefore creates ONE dedicated board token for itself,
+// named "PWA — this browser", the first time a board write is
+// attempted, and keeps that token's plaintext only in this
+// browser's localStorage (in-memory fallback if storage is
+// unavailable). The token is all-groups (group_id null) because
+// the PWA switches groups, and it is listed in Settings like any
+// other token: revoking it there only breaks PWA board writes
+// until a new token is created on the next write — it never
+// touches the user's Muse token(s). The plaintext is never shown
+// in the UI and is never sent anywhere except board-proxy.
+// Residual risk, stated plainly: a token in localStorage has the
+// same exposure as the Supabase session token supabase-js already
+// keeps there. If it were stolen it would give the same board-write
+// access the signed-in user already has in the PWA, and nothing
+// else — board-proxy has no endpoints for roles, invites, scopes,
+// token management, or deletion, and it re-checks membership,
+// role, and sharing scopes on every call.
+const PWA_BOARD_TOKEN_KEY = "muse-friends.pwa-board-token";
+const PWA_BOARD_TOKEN_NAME = "PWA — this browser";
+let pwaBoardTokenMemory = null;
+
+function pwaBoardTokenGet(userId) {
+  // The stored token is bound to the signed-in user: if a different
+  // user signs in on this browser, the old token must not be reused
+  // — board-proxy would authenticate as the previous user.
+  if (pwaBoardTokenMemory && pwaBoardTokenMemory.userId === userId) return pwaBoardTokenMemory.token;
+  try {
+    if (!window.localStorage) return null;
+    const raw = window.localStorage.getItem(PWA_BOARD_TOKEN_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && parsed.user_id === userId && typeof parsed.token === "string") {
+      pwaBoardTokenMemory = { userId, token: parsed.token };
+      return parsed.token;
+    }
+    return null; // belongs to another user, or a legacy bare token: do not reuse
+  } catch (e) { return null; }
+}
+function pwaBoardTokenSet(userId, token) {
+  pwaBoardTokenMemory = { userId, token };
+  try { if (window.localStorage) window.localStorage.setItem(PWA_BOARD_TOKEN_KEY, JSON.stringify({ user_id: userId, token })); } catch (e) { /* in-memory only */ }
+}
+function pwaBoardTokenClear() {
+  pwaBoardTokenMemory = null;
+  try { if (window.localStorage) window.localStorage.removeItem(PWA_BOARD_TOKEN_KEY); } catch (e) { /* already gone */ }
+}
+
+// Create (once) and return this browser's PWA board token, or null
+// if the token row cannot be created. The plaintext is generated
+// here and stored locally first — the server only ever sees its
+// SHA-256 hash, exactly like the Muse tokens created in Settings.
+async function getPwaBoardToken(user) {
+  const existing = pwaBoardTokenGet(user.id);
+  if (existing) return existing;
+  const token = randomBoardTokenHex();
+  const tokenHash = await sha256Hex(token);
+  const { error } = await client.from("board_tokens").insert({
+    user_id: user.id, token_hash: tokenHash, name: PWA_BOARD_TOKEN_NAME,
+    group_id: null,
+  });
+  if (error) return null;
+  pwaBoardTokenSet(user.id, token);
+  return token;
+}
+
+// One board-proxy call with this browser's PWA board token.
+// Returns { data, error, status } where error is { message, code }
+// or null. On a 401 the stored token may have been revoked, so it
+// is cleared and the call is retried exactly once with a fresh token.
+async function callBoardProxy(body) {
+  const user = await currentUser();
+  if (!user) return { data: null, error: { message: "Not signed in.", code: "unauthenticated" }, status: 401 };
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const token = await getPwaBoardToken(user);
+    if (!token) return { data: null, error: { message: "Could not set up the board connection for this browser. Try signing out and back in.", code: "token_failed" }, status: 500 };
+    let res = null, data = null;
+    try {
+      res = await fetch(SUPABASE_URL + "/functions/v1/board-proxy", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "apikey": SUPABASE_ANON_KEY,
+          "Authorization": "Bearer " + token,
+        },
+        body: JSON.stringify(body),
+      });
+      try { data = await res.json(); } catch (e) { data = null; }
+    } catch (e) {
+      return { data: null, error: { message: "Board connection failed — check your network and try again.", code: "network" }, status: 0 };
+    }
+    if (res.status === 401 && attempt === 0) { pwaBoardTokenClear(); continue; }
+    if (!res.ok) return { data, error: { message: proxyErrorText(data, res.status), code: (data && data.error) || "proxy_failed" }, status: res.status };
+    return { data, error: null, status: res.status };
+  }
+  return { data: null, error: { message: "Board connection failed — sign in again and try once more.", code: "unauthenticated" }, status: 401 };
+}
+
+// Plain-language text for a board-proxy error, for inline status
+// (never alert()). The proxy's error code is the source of truth;
+// the detail, if any, is appended in parentheses.
+function proxyErrorText(data, status) {
+  const code = data && data.error ? String(data.error) : "";
+  const detail = data && data.detail ? " (" + data.detail + ")" : "";
+  if (code === "invalid_window") return "A start and end time are required, with the end after the start." + detail;
+  if (code === "rejected") return "This proposal was rejected — it cannot be voted on or confirmed.";
+  if (code === "conflict") return "This proposal conflicts — someone is busy for that window, so it cannot be confirmed.";
+  if (code === "checking") return "Not everyone has answered yet — the proposal is still checking, so it cannot be confirmed.";
+  if (code === "forbidden") return "Not allowed here — you may not be an active member of this group, or free/busy sharing is off.";
+  if (code === "unauthenticated") return "Board connection failed — sign in again and try once more.";
+  if (code === "not_found") return "That proposal or group was not found.";
+  if (code === "already_confirmed") return "This proposal is already confirmed.";
+  if (code === "not_a_proposal") return "Only a proposal can be rejected.";
+  if (code) return "Board error (" + code + ")" + detail + ".";
+  return "Board request failed (" + status + ").";
+}
+
 async function sha256Hex(text) {
   const data = new TextEncoder().encode(text);
   const hash = await crypto.subtle.digest("SHA-256", data);
@@ -941,11 +1064,11 @@ document.getElementById("board-group").addEventListener("change", async (e) => {
 
 document.getElementById("form-create-proposal").addEventListener("submit", async (e) => {
   e.preventDefault();
-  if (!configured) { alert("Configure Supabase first."); return; }
+  if (!configured) { setText("create-proposal-status", "Configure Supabase first."); return; }
   const user = await currentUser();
-  if (!user || !selectedGroupId) { alert("Sign in and select a group first."); return; }
+  if (!user || !selectedGroupId) { setText("create-proposal-status", "Sign in and select a group first."); return; }
   const title = document.getElementById("proposal-title").value.trim();
-  if (!title) { alert("Proposal title is required."); return; }
+  if (!title) { setText("create-proposal-status", "Proposal title is required."); return; }
   const body = document.getElementById("proposal-body") ? document.getElementById("proposal-body").value.trim() : "";
   const venue = document.getElementById("proposal-venue").value.trim();
   const starts = document.getElementById("proposal-starts").value;
@@ -958,21 +1081,24 @@ document.getElementById("form-create-proposal").addEventListener("submit", async
   if (ends) data.ends_at = new Date(ends).toISOString();
   if (deadline) data.deadline_at = new Date(deadline).toISOString();
   if (budgetRaw !== "") data.budget = Number(budgetRaw);
-  // RLS: posts_insert_contributors requires an active Owner/Admin/
-  // Member contributor and author_id = the caller.
-  const { data: post, error } = await client
-    .from("posts")
-    .insert({
-      group_id: selectedGroupId,
-      author_id: user.id,
-      type: "proposal",
-      status: "proposed",
-      title,
-      body: body || null,
-      data,
-    })
-    .select("id")
-    .single();
+  // G1: a proposal needs a structured slot BEFORE it reaches the
+  // server — board-proxy rejects a missing/invalid window with 400
+  // invalid_window, and a slotless proposal could never be confirmed.
+  if (!data.starts_at || !data.ends_at) {
+    setText("create-proposal-status", "A proposal needs a start and end time — pick both before creating it.");
+    return;
+  }
+  if (new Date(data.ends_at) <= new Date(data.starts_at)) {
+    setText("create-proposal-status", "A proposal needs an end time after its start time.");
+    return;
+  }
+  // G1: create via board-proxy, not a direct PostgREST insert, so
+  // the server's slot validation (and membership/role checks) apply
+  // to human proposals exactly as they do to Muse proposals.
+  const { data: result, error } = await callBoardProxy({
+    action: "propose", group_id: selectedGroupId, title, body: body || null, data,
+  });
+  const post = result && result.post ? result.post : null;
   if (error || !post) {
     setText("create-proposal-status", "Could not create proposal: " + (error ? error.message : "unknown error"));
     return;
@@ -984,26 +1110,24 @@ document.getElementById("form-create-proposal").addEventListener("submit", async
 
 document.getElementById("form-availability").addEventListener("submit", async (e) => {
   e.preventDefault();
-  if (!configured) { alert("Configure Supabase first."); return; }
+  if (!configured) { setText("availability-status", "Configure Supabase first."); return; }
   const user = await currentUser();
-  if (!user || !selectedGroupId) { alert("Sign in and select a group first."); return; }
+  if (!user || !selectedGroupId) { setText("availability-status", "Sign in and select a group first."); return; }
   const starts = document.getElementById("avail-starts").value;
   const ends = document.getElementById("avail-ends").value;
   const status = document.getElementById("avail-status").value;
-  if (!starts || !ends) { alert("Availability start and end are required."); return; }
-  if (new Date(ends) <= new Date(starts)) { alert("Availability end must be after start."); return; }
-  // RLS: availability_insert_own requires user_id = caller and an
-  // active membership in the group. Rows carry free/busy + times
-  // only; no titles are stored here.
-  const { error } = await client
-    .from("availability")
-    .insert({
-      user_id: user.id,
-      group_id: selectedGroupId,
-      start_at: new Date(starts).toISOString(),
-      end_at: new Date(ends).toISOString(),
-      status,
-    });
+  if (!starts || !ends) { setText("availability-status", "Availability start and end are required."); return; }
+  if (new Date(ends) <= new Date(starts)) { setText("availability-status", "Availability end must be after start."); return; }
+  // G1: add via board-proxy, not a direct PostgREST insert, so the
+  // server enforces the free/busy sharing scope (403 if the user
+  // opted out) and the window validation. Rows carry free/busy +
+  // times only; no titles are stored here.
+  const { error } = await callBoardProxy({
+    action: "availability", group_id: selectedGroupId,
+    start_at: new Date(starts).toISOString(),
+    end_at: new Date(ends).toISOString(),
+    status,
+  });
   if (error) {
     setText("availability-status", "Could not add availability: " + error.message);
     return;
@@ -1014,21 +1138,15 @@ document.getElementById("form-availability").addEventListener("submit", async (e
 // --- Chat: plain message, no proposal ---
 document.getElementById("form-chat").addEventListener("submit", async (e) => {
   e.preventDefault();
-  if (!configured) { alert("Configure Supabase first."); return; }
+  if (!configured) { setText("chat-status", "Configure Supabase first."); return; }
   const user = await currentUser();
-  if (!user || !selectedGroupId) { alert("Sign in and select a group first."); return; }
+  if (!user || !selectedGroupId) { setText("chat-status", "Sign in and select a group first."); return; }
   const input = document.getElementById("chat-body");
   const body = input ? input.value.trim() : "";
-  if (!body) { alert("Write a message first."); return; }
-  const { error } = await client
-    .from("posts")
-    .insert({
-      group_id: selectedGroupId,
-      author_id: user.id,
-      type: "chat",
-      status: "chat",
-      body,
-    });
+  if (!body) { setText("chat-status", "Write a message first."); return; }
+  // G1: send via board-proxy, not a direct PostgREST insert, so the
+  // server's membership/role checks apply to chat too.
+  const { error } = await callBoardProxy({ action: "chat", group_id: selectedGroupId, body });
   if (error) {
     setText("chat-status", "Could not send message: " + error.message);
     return;
@@ -1038,24 +1156,22 @@ document.getElementById("form-chat").addEventListener("submit", async (e) => {
   await loadAll();
 });
 
-// --- Proposal: reply, counter-propose, vote, confirm ---
+// --- Proposal: reply, counter-propose, vote, confirm, reject ---
 async function createReply(prefix) {
   const user = await currentUser();
-  if (!user || !selectedGroupId || !selectedProposalId) { alert("Sign in, select a group, and select a proposal first."); return false; }
+  if (!user || !selectedGroupId || !selectedProposalId) { setText("proposal-status", "Sign in, select a group, and select a proposal first."); return false; }
   const bodyInput = document.getElementById("reply-body");
   const body = (bodyInput ? bodyInput.value.trim() : "");
-  if (!body) { alert("Write a reply first."); return false; }
-  const { error } = await client
-    .from("posts")
-    .insert({
-      group_id: selectedGroupId,
-      author_id: user.id,
-      parent_id: selectedProposalId,
-      type: "reply",
-      status: "proposed",
-      body: prefix ? (prefix + body) : body,
-    });
-  if (error) { alert("Could not send reply: " + error.message); return false; }
+  if (!body) { setText("proposal-status", "Write a reply first."); return false; }
+  // G1: reply via board-proxy, not a direct PostgREST insert. The
+  // proxy sets a reply's status to "checking" (the old PWA insert
+  // wrongly used "proposed"), validates the parent proposal, and
+  // rejects replies to a rejected proposal with 409.
+  const { error } = await callBoardProxy({
+    action: "reply", group_id: selectedGroupId, parent_id: selectedProposalId,
+    title: "", body: prefix ? (prefix + body) : body, data: {},
+  });
+  if (error) { setText("proposal-status", "Could not send reply: " + error.message); return false; }
   if (bodyInput) bodyInput.value = "";
   await loadAll();
   return true;
@@ -1070,13 +1186,14 @@ document.getElementById("btn-counter").addEventListener("click", async () => {
 
 async function vote(choice) {
   const user = await currentUser();
-  if (!user || !selectedProposalId) { alert("Sign in and select a proposal first."); return; }
-  // RLS: votes_insert_own / votes_update_own require user_id = caller
-  // and a contributor membership in the proposal's group. Upsert on
-  // the (post_id, user_id) primary key keeps one vote per user.
-  const { error } = await client
-    .from("votes")
-    .upsert({ post_id: selectedProposalId, user_id: user.id, choice }, { onConflict: "post_id,user_id" });
+  if (!user || !selectedProposalId) { setText("proposal-status", "Sign in and select a proposal first."); return; }
+  // G1: vote via board-proxy, not a direct votes upsert, so the
+  // server rejects votes on a rejected proposal with 409 and
+  // re-checks membership/role. One vote per user is kept by the
+  // proxy's upsert on (post_id, user_id).
+  const { error } = await callBoardProxy({
+    action: "vote", group_id: selectedGroupId, post_id: selectedProposalId, choice,
+  });
   if (error) { setText("proposal-status", "Could not vote: " + error.message); return; }
   setText("proposal-status", "Voted: " + choice + ".");
   await loadAll();
@@ -1087,21 +1204,41 @@ document.getElementById("btn-vote-no").addEventListener("click", () => vote("no"
 
 document.getElementById("btn-confirm").addEventListener("click", async () => {
   const user = await currentUser();
-  if (!user || !selectedProposalId) { alert("Sign in and select a proposal first."); return; }
-  // Human approval in the PWA: this button only flips the board
-  // status. RLS (posts_update_own_or_admin) allows the proposal
-  // author (if a contributor) or an Owner/Admin; anyone else gets
-  // an RLS error, surfaced below instead of hidden.
-  const { data: updated, error } = await client
-    .from("posts")
-    .update({ status: "confirmed" })
-    .eq("id", selectedProposalId)
-    .select("id");
-  if (error || !updated || updated.length === 0) {
-    setText("proposal-status", "Could not confirm: " + (error ? error.message : "not permitted for this user (only the proposal author or an Owner/Admin can confirm)."));
+  if (!user || !selectedProposalId) { setText("proposal-status", "Sign in and select a proposal first."); return; }
+  // G1: confirm via board-proxy, not a direct posts.update. The
+  // proxy runs the conflict-check server-side and only confirms
+  // when every sharer is free for the whole window — it 409s on
+  // conflict, on unknown (still checking), and on a rejected
+  // proposal. A human in the PWA can no longer confirm a
+  // conflicted, unknown, or rejected proposal.
+  const { error } = await callBoardProxy({ action: "confirm", post_id: selectedProposalId });
+  if (error) {
+    setText("proposal-status", "Could not confirm: " + error.message);
     return;
   }
   setText("proposal-status", "Proposal confirmed.");
+  await loadAll();
+});
+
+// G1: Reject button — the PWA had no way to reject at all, so
+// rejection was Muse-only. This calls board-proxy reject with an
+// optional reason (stored as data.rejected_reason); the proxy
+// 409s if the proposal is already confirmed, and later vote /
+// confirm calls on a rejected proposal 409. No other PWA path
+// creates a rejected proposal. The reason input is optional —
+// an empty reason still rejects, with no reason stored.
+document.getElementById("btn-reject").addEventListener("click", async () => {
+  const user = await currentUser();
+  if (!user || !selectedProposalId) { setText("proposal-status", "Sign in and select a proposal first."); return; }
+  const reasonInput = document.getElementById("reject-reason");
+  const reason = reasonInput ? reasonInput.value.trim() : "";
+  const { error } = await callBoardProxy({ action: "reject", post_id: selectedProposalId, reason });
+  if (error) {
+    setText("proposal-status", "Could not reject: " + error.message);
+    return;
+  }
+  if (reasonInput) reasonInput.value = "";
+  setText("proposal-status", "Proposal rejected.");
   await loadAll();
 });
 

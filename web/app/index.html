@@ -178,7 +178,7 @@
       <label>Budget <input id="proposal-budget" type="number" min="0" step="0.01"></label>
       <button type="submit">Create proposal</button>
     </form>
-    <p><small>To tag someone's Muse for auto-check, mention @username in the title or note. A "Reply by" deadline is display only — it is stored on the proposal for Muses and humans to read, and it does not send automatic nudges.</small></p>
+    <p><small>To tag someone's Muse for auto-check, mention @username in the title or note. A proposal needs a start and end time — without both it cannot be created, and without a time it could never be confirmed. A "Reply by" deadline is display only — it is stored on the proposal for Muses and humans to read, and it does not send automatic nudges.</small></p>
     <p id="create-proposal-status"></p>
     <h3>Add availability</h3>
     <form id="form-availability">
@@ -230,7 +230,11 @@
       <button id="btn-confirm" type="button">Confirm (only if your own Muse/user confirmed)</button>
       <button id="btn-counter" type="button">Counter-propose</button>
     </div>
-    <p><small>Confirming here changes board status only. It does not book, pay, or message anyone else — those actions always need human approval. Counter-propose sends the reply box above as a reply prefixed with "[Counter-proposal]".</small></p>
+    <div>
+      <label>Reject reason (optional) <input id="reject-reason" type="text" placeholder="Why not — optional"></label>
+      <button id="btn-reject" type="button">Reject</button>
+    </div>
+    <p><small>Confirming here runs the server conflict check first — it only confirms when everyone sharing free/busy is free for the whole window. Rejecting closes the proposal as rejected, with your reason saved on it; a rejected proposal cannot be voted on or confirmed afterwards. Confirming and rejecting here change board status only. They do not book, pay, or message anyone else — those actions always need human approval. Counter-propose sends the reply box above as a reply prefixed with "[Counter-proposal]".</small></p>
   </section>
 
   <!-- 5. Settings / Permissions: my scopes per group, members & roles, audit, leave. -->
