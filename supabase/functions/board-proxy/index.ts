@@ -10,10 +10,18 @@
 //      the user is an active member of; otherwise exactly that group).
 //   3. Re-checks group_members.status = 'active' on EVERY call, and
 //      role for writes: Owner/Admin/Member may write; Observer may
-//      only read. There is deliberately NO endpoint here for roles,
-//      member management, invites, scopes changes, token management,
-//      memories, audit, or deletion — a board token cannot do any of
-//      those, even if a board post tells it to.
+//      only read. Member management is the deliberate exception to
+//      the "no member endpoints" rule, added in G5: `member-remove`,
+//      `role-change`, and `member-readd` exist, but they are
+//      Owner-only AND all-groups-token only (a group-scoped token
+//      is rejected), they never touch the Owner's own row, and
+//      every one of them writes an audit_log row. Ownership
+//      transfer is NOT supported in V1 — assigning the Owner role
+//      is rejected, and the Owner cannot be removed or re-roled.
+//      There is deliberately NO endpoint here for invites, scopes
+//      changes, token management, memories, or audit reads — a
+//      board token cannot do any of those, even if a board post
+//      tells it to.
 //   4. Enforces scopes on availability writes: share_free_busy = false
 //      -> availability write rejected. A missing scope row is treated
 //      as sharing free/busy only (per SKILL.md, most restrictive for
@@ -44,6 +52,9 @@
 //   POST {action:"aggregated-availability", group_id, start_at, end_at, slot_minutes?}
 //   POST {action:"rename-group", group_id, name, handle?} (Owner only, all-groups token only, audit group_renamed)
 //   POST {action:"delete-group", group_id} (Owner only, all-groups token only, soft-delete deleted_at, audit group_deleted)
+//   POST {action:"member-remove", group_id, user_id} (Owner only, all-groups token only; sets status 'left', never hard-deletes, audit member_removed)
+//   POST {action:"role-change", group_id, user_id, role} (Owner only, all-groups token only; role must be Admin/Member/Observer, never Owner, audit role_changed)
+//   POST {action:"member-readd", group_id, user_id} (Owner only, all-groups token only; restores a previously-removed ('left') member to active, audit member_added; a member with no prior row cannot be added this way — fresh adds go through group invites)
 //   POST {action:"friend-block", friendship_id} / {action:"friend-unblock", friendship_id} (party only, all-groups token only;
 //     unblock restores blocked -> accepted for either party in V1, because friendships have no blocked_by column — see SKILL.md)
 //   Deleted groups (deleted_at set) are invisible: groups/list, list, scopes, transcript, and all writes return forbidden/not_found for them.
@@ -537,6 +548,55 @@ serve(async (req: Request) => {
       if (error || !data) return json({ error: "delete_failed" }, 500);
       await db.from("audit_log").insert({ group_id: groupId, actor_id: tok.user_id, action: "group_deleted", target_id: groupId });
       return json({ deleted: true, group_id: groupId });
+    }
+    if (body.action === "member-remove" || body.action === "role-change" || body.action === "member-readd") {
+      // G5 — audit + safe removal. Owner-only, all-groups token
+      // only, like rename-group/delete-group. Removal is a soft
+      // remove (status 'left'), never a hard DELETE, so the
+      // membership record survives for the audit trail and the
+      // member can be re-added. The Owner's own row is never a
+      // valid target, and the Owner role can never be assigned —
+      // ownership transfer is blocked in V1 by decision (audit D8).
+      const groupId = body.group_id;
+      if (typeof groupId !== "string" || !UUID_RE.test(groupId)) return json({ error: "invalid_group_id" }, 400);
+      const m = await requireOwner(db, tok, groupId);
+      if (m instanceof Response) return m;
+      const userId = body.user_id;
+      if (typeof userId !== "string" || !UUID_RE.test(userId)) return json({ error: "invalid_user_id" }, 400);
+      if (userId === tok.user_id) return json({ error: "invalid_target", detail: "you cannot remove yourself or change your own role this way — use leave-group to leave" }, 400);
+      const { data: target } = await db.from("group_members").select("user_id,role,status").eq("group_id", groupId).eq("user_id", userId).maybeSingle();
+      if (!target) return json({ error: "not_found" }, 404);
+      if (target.role === "Owner") return json({ error: "invalid_target", detail: "the group Owner cannot be removed, re-added, or have their role changed — ownership transfer is not supported in V1" }, 403);
+      if (body.action === "member-remove") {
+        if (target.status !== "active") return json({ error: "not_applicable", detail: "member is not active in this group" }, 409);
+        const { data, error } = await db.from("group_members").update({ status: "left" }).eq("group_id", groupId).eq("user_id", userId).select("user_id,role,status").single();
+        if (error || !data) return json({ error: "remove_failed" }, 500);
+        await db.from("audit_log").insert({ group_id: groupId, actor_id: tok.user_id, action: "member_removed", target_id: userId, details: { role: target.role } });
+        return json({ member: data });
+      }
+      if (body.action === "role-change") {
+        const role = body.role;
+        if (typeof role !== "string" || !["Admin", "Member", "Observer"].includes(role)) return json({ error: "invalid_role", detail: "role must be Admin, Member or Observer — the Owner role cannot be assigned this way" }, 400);
+        if (target.status !== "active") return json({ error: "not_applicable", detail: "member is not active in this group" }, 409);
+        if (target.role === role) return json({ member: target });
+        const { data, error } = await db.from("group_members").update({ role }).eq("group_id", groupId).eq("user_id", userId).select("user_id,role,status").single();
+        if (error || !data) return json({ error: "role_change_failed" }, 500);
+        await db.from("audit_log").insert({ group_id: groupId, actor_id: tok.user_id, action: "role_changed", target_id: userId, details: { from_role: target.role, to_role: role } });
+        return json({ member: data });
+      }
+      // member-readd: restores a previously-removed member. Only
+      // a row that already exists can be restored — a user who was
+      // never in the group cannot be added this way (fresh adds go
+      // through group invites), and a blocked member cannot be
+      // re-added until unblocked. The member keeps their previous
+      // role. Invite-accept refuses 'left' rows by design, so this
+      // action is the undo for a removal.
+      if (target.status === "active") return json({ member: target, already_member: true });
+      if (target.status === "blocked") return json({ error: "not_applicable", detail: "member is blocked in this group" }, 409);
+      const { data, error } = await db.from("group_members").update({ status: "active" }).eq("group_id", groupId).eq("user_id", userId).select("user_id,role,status").single();
+      if (error || !data) return json({ error: "readd_failed" }, 500);
+      await db.from("audit_log").insert({ group_id: groupId, actor_id: tok.user_id, action: "member_added", target_id: userId, details: { readded: true, role: target.role } });
+      return json({ member: data });
     }
     if (body.action === "friend-block" || body.action === "friend-unblock") {
       // Group-scoped tokens cannot manage friends, as with all other

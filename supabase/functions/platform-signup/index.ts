@@ -25,17 +25,32 @@
 // Username rules (same as the PWA test-phase mapping):
 //   3–30 chars, [a-z0-9_-], lowercased. The account email is
 //   <username>@muse-friends.test behind the scenes, because Supabase
-//   Auth is email-based. Real-email login later will need a separate
-//   resolve step; it is NOT added here.
+//   Auth is email-based. Real-email login (G2): the caller may pass
+//   an optional `email` — a real inbox. If it is given and valid,
+//   the Auth user is created with THAT email instead of the
+//   synthetic one, which is what makes password reset work (the
+//   reset email goes to the Auth email). If it is omitted, the
+//   synthetic email is used exactly as before, and the account has
+//   no recovery path until the owner adds one in Settings
+//   (set-recovery-email). A @muse-friends.test address is rejected
+//   as an `email` value — it is not a real inbox.
 // Password: at least 8 characters; Supabase Auth also enforces its
 // own rules. The password is never logged, never returned, and never
 // stored anywhere except Auth's own credential store.
 // The created user is email-confirmed at creation (admin createUser
 // with email_confirm: true), matching the test-phase autoconfirm
 // behaviour. Review before real users: real-email accounts should
-// confirm via email instead.
+// confirm via email instead — as it stands, anyone could sign up
+// with someone else's email and the reset link would go to that
+// person. For the test phase this matches the existing behaviour
+// and is recorded in STATUS.md; do not open sign-up to strangers
+// without fixing it.
 // A profiles row (display_name = username) is created for the new
 // user, so member lists show a name instead of a raw uuid.
+// Username uniqueness is checked explicitly against profiles:
+// there is no unique index on profiles.display_name, and with real
+// emails the old implicit check (duplicate synthetic email) no
+// longer covers the same-username/different-email case.
 // This function does NOT return a session: the PWA signs in
 // afterwards with signInWithPassword, which works even when public
 // signups are disabled (only the signUp endpoint is blocked).
@@ -78,9 +93,19 @@ serve(async (req: Request) => {
     const rawUsername = typeof body?.username === "string" ? body.username.trim().toLowerCase() : "";
     const password = typeof body?.password === "string" ? body.password : "";
     const code = typeof body?.invite_code === "string" ? body.invite_code.trim() : "";
+    const rawEmail = typeof body?.email === "string" ? body.email.trim().toLowerCase() : "";
     if (!/^[a-z0-9_-]{3,30}$/.test(rawUsername)) return json({ error: "invalid_username" }, 400);
     if (password.length < 8) return json({ error: "invalid_password" }, 400);
     if (!code || code.length < 5) return json({ error: "invalid_invite" }, 400);
+    // Optional real email (G2). Validated, never trusted blindly:
+    // a synthetic address is not a real inbox.
+    let realEmail: string | null = null;
+    if (rawEmail) {
+      if (rawEmail.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawEmail) || rawEmail.endsWith("@muse-friends.test")) {
+        return json({ error: "invalid_email" }, 400);
+      }
+      realEmail = rawEmail;
+    }
 
     const db = service();
     // Platform codes are 5 characters (unambiguous alphabet, see PWA
@@ -101,7 +126,13 @@ serve(async (req: Request) => {
       // Group invite path: admission granted, invite NOT consumed here.
     }
 
-    const email = `${rawUsername}@muse-friends.test`;
+    // Username availability, checked explicitly AFTER the invite
+    // is validated, so a caller without a valid code cannot probe
+    // which usernames exist. With real emails the synthetic-email
+    // uniqueness no longer implies username uniqueness.
+    const { data: taken } = await db.from("profiles").select("id").eq("display_name", rawUsername).limit(1);
+    if (taken && taken.length > 0) return json({ error: "username_taken" }, 409);
+    const email = realEmail ?? `${rawUsername}@muse-friends.test`;
     const { data: created, error: createError } = await db.auth.admin.createUser({
       email, password, email_confirm: true,
       user_metadata: { username: rawUsername },
@@ -109,6 +140,10 @@ serve(async (req: Request) => {
     if (createError || !created?.user) {
       const msg = String(createError?.message ?? "");
       if (msg.toLowerCase().includes("already") || msg.toLowerCase().includes("exists")) {
+        // Either the username (checked above, but a race can still
+        // slip through) or the real email is already in use. The
+        // caller cannot tell which — and must not be able to probe
+        // emails — so both map to username_taken.
         return json({ error: "username_taken" }, 409);
       }
       return json({ error: "signup_failed" }, 400);

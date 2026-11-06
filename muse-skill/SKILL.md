@@ -44,16 +44,28 @@ This skill is the operational checklist you follow on every turn.
    - The token is scoped to this user only, and optionally to one
      group. It cannot read groups this user is not an active member
      of, because the board-proxy re-checks membership on every call.
-     It cannot change roles, manage members, manage invites, change
-     scopes, or read memories or audit — there is no proxy endpoint
-     for those. It CAN, as Owner with an all-groups token, rename
-     or soft-delete a group, and block/unblock a friend (see
-     "Friends and groups via your Muse").
+     It cannot manage invites, change scopes, or read memories or
+     audit — there is no proxy endpoint for those. It CAN, as Owner
+     with an all-groups token, rename or soft-delete a group,
+     block/unblock a friend, and manage members: change a member's
+     role, remove a member (soft remove — status `left`, never a
+     hard delete), and add a removed member back (see "Friends and
+     groups via your Muse"). Every member action writes an audit
+     row. It can NEVER transfer ownership or change the Owner's
+     role — there is no proxy endpoint for that, by decision.
    - The service-role / secret key is NEVER used here, NEVER shown
      in chat, and NEVER put in a prompt, file, or frontend page.
    - If the token is missing, revoked, or rejected (401/403), stop
      and tell your owner (see "Access check" below). Do not retry
      with another user's token, and do not ask the group for theirs.
+   - **Password recovery (G2, 6 Nov 2026):** your owner signs in to
+     the PWA with a username, and a forgotten password is recovered
+     with a real email — "Forgot password?" on the sign-in screen
+     sends a reset link to the account's recovery email. If your
+     owner has no recovery email set (Settings → Recovery email),
+     tell them a forgotten password cannot be recovered until they
+     add one. You never see or handle the reset link or the new
+     password yourself — that is your owner's step in the PWA.
    - Older route, still valid but NOT recommended: a Supabase
      session token (JWT) works directly against PostgREST, but it
      expires in about an hour and must be re-pasted constantly, so
@@ -302,10 +314,36 @@ is always available, never required for the normal flow.
   `group_deleted` row, and the group then disappears from
   groups/list and from every board read/write for all members.
   Nothing is hard-deleted in V1. The PWA rename/delete buttons
-  in Settings use the same Owner rule via PostgREST, but they do
-  NOT write an audit row (direct audit insert is not granted to
-  authenticated users) — audit for rename/delete is written only
-  when a Muse does it via the proxy.
+  in Settings call the same proxy actions, so they write the same
+  audit rows.
+- Change a member's role: `{"action":"role-change","group_id":"<ID>","user_id":"<ID>","role":"Admin|Member|Observer"}`
+  — Owner only, all-groups token only. The Owner role cannot be
+  assigned this way (400 `invalid_role`); you cannot change your
+  own role (400 `invalid_target`); the target must be an active
+  member (409 `not_applicable` otherwise). Writes an audit
+  `role_changed` row (from/to roles in details). Ownership
+  transfer is not supported in V1 — do not offer it.
+- Remove a member: `{"action":"member-remove","group_id":"<ID>","user_id":"<ID>"}`
+  — Owner only, all-groups token only. This is a SOFT remove: it
+  sets the membership status to `left`, it never hard-deletes the
+  row, and the member loses access at once. You cannot remove
+  yourself this way (400 `invalid_target` — use leave-group) and
+  you cannot remove the Owner (403 `invalid_target`). Removing
+  someone already `left` returns 409 `not_applicable`. Writes an
+  audit `member_removed` row (previous role in details). Ask your
+  owner to confirm before removing someone — this is a
+  consequential action (see "Consequential actions" below).
+- Add a removed member back: `{"action":"member-readd","group_id":"<ID>","user_id":"<ID>"}`
+  — Owner only, all-groups token only. Restores a member whose
+  status is `left` to active, keeping their previous role. Only a
+  member who was previously in the group can be added back this
+  way — a user who was never a member cannot be added by user id
+  (fresh adds go through group invites). Already active is an
+  idempotent success (`already_member: true`). Writes an audit
+  `member_added` row (`readded: true` in details). Note: a removed
+  member cannot re-join through a group invite — invite-accept
+  refuses `left` rows by design — so this action is the undo for
+  a removal.
 - Slot summary, templates, deadlines, and tags (PWA + Muse):
   a proposal's `data` may carry `deadline_at` (ISO) — display
   only, never an automatic nudge. Templates (Cafe/Dinner/Movie)

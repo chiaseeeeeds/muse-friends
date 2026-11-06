@@ -27,12 +27,31 @@
     <label>Username <input id="auth-username" type="text" autocomplete="username" placeholder="e.g. testuser1"></label>
     <label>Password <input id="auth-password" type="password" autocomplete="current-password"></label>
     <label>Invite code (sign-up only) <input id="auth-invite-code" type="text" placeholder="Platform invite code, or a group invite token"></label>
+    <label>Recovery email (sign-up only, optional) <input id="auth-recovery-email" type="email" autocomplete="email" placeholder="you@example.com"></label>
     <button id="btn-signin" type="button">Sign in</button>
     <button id="btn-signup" type="button">Sign up</button>
     <button id="btn-signout" type="button">Sign out</button>
   </form>
-  <p><small>Usernames are 3 to 30 characters, letters, numbers, underscore and hyphen only. For testing, a username is stored as that username at muse-friends.test behind the scenes, because Supabase Auth itself signs in with an email address. A real email login can be added later without changing this form.</small></p>
+  <p><small>Usernames are 3 to 30 characters, letters, numbers, underscore and hyphen only. Behind the scenes Supabase Auth signs in with an email address: if you give a recovery email at sign-up, that is your account email; otherwise your username is stored as that username at muse-friends.test. Either way you always sign in with your username here.</small></p>
   <p><small><strong>Muse Friends is invite-only.</strong> Sign-up needs a platform invite code from someone already on Muse Friends, or a group invite token — a group invite also counts as a platform invite. Sign-in for existing users needs no code.</small></p>
+  <p><small>Add a recovery email at sign-up if you can: without one, a forgotten password cannot be recovered. You can also add one later in Settings → Recovery email.</small></p>
+  <div id="forgot-password">
+    <button id="btn-forgot" type="button">Forgot password?</button>
+    <form id="form-forgot" hidden>
+      <label>Username <input id="forgot-username" type="text" autocomplete="username" placeholder="Your username"></label>
+      <button type="submit">Send reset link</button>
+    </form>
+    <p id="forgot-status"></p>
+  </div>
+  <div id="reset-password" hidden>
+    <h3>Set a new password</h3>
+    <p><small>You followed a password-reset link. Choose a new password (at least 8 characters).</small></p>
+    <form id="form-reset-password">
+      <label>New password <input id="reset-new-password" type="password" autocomplete="new-password"></label>
+      <button type="submit">Set new password</button>
+    </form>
+    <p id="reset-status"></p>
+  </div>
 </section>
 
 <nav aria-label="Screens">
@@ -246,6 +265,16 @@
   <section id="screen-settings" class="screen">
     <h2>Settings &amp; Permissions</h2>
     <p>What can this group see about me? Change your own sharing scopes only — you cannot change your own role.</p>
+    <div id="recovery-email">
+      <h3>Recovery email</h3>
+      <p id="recovery-email-status">Sign in to see your recovery email.</p>
+      <form id="form-recovery-email">
+        <label>Real email <input id="recovery-email-input" type="email" autocomplete="email" placeholder="you@example.com"></label>
+        <button type="submit">Set recovery email</button>
+      </form>
+      <p id="recovery-email-form-status"></p>
+      <p><small>Your recovery email is the address password resets go to. Without one, a forgotten password cannot be recovered. If your current sign-in email has no inbox, setting one takes effect right away — otherwise you will get a confirmation link to click first.</small></p>
+    </div>
     <p id="scopes-explainer">Select a group to see what it can and cannot see about you.</p>
     <div id="group-manage">
       <h3>Group name &amp; deletion (Owner only)</h3>

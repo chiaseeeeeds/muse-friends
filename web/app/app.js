@@ -21,6 +21,13 @@ if (configured && window.supabase) {
 // the board never drifts from what RLS actually permits.
 let selectedGroupId = null;
 let selectedProposalId = null;
+// G3 fix round 2: true once the user has explicitly picked a group in
+// this page session (group list, board selector, create, join). The
+// restore in loadAllInner only overrides the in-memory group when this
+// is false — otherwise a refresh after an explicit switch would snap
+// the user back to the stored group. Reset on sign-out and on a fresh
+// page load (module init), so a new session always restores from storage.
+let groupChosenExplicitly = false;
 let membershipsCache = [];
 let postsCache = [];
 let allGroupsPostsCache = [];
@@ -46,34 +53,277 @@ let loadSeq = 0;
 let loadRunning = false;
 let pendingRefresh = false;
 let lastRefreshAt = null;
+// G3 fix round: board reply/vote counts, computed in loadAllInner
+// from the posts already loaded plus one votes query for the
+// selected group's root posts.
+let boardReplyCounts = {};
+let boardVoteCounts = {};
+
+// G3 fix round 2: the slot summary is loaded on demand, not on every
+// refresh (see loadAllInner and refreshSlotSummary). proposalScreenActive
+// tracks whether the Proposal screen is showing; slotSummaryForProposal
+// records which proposal the summary was last loaded for, so switching
+// screens does not re-load the same summary.
+let proposalScreenActive = false;
+let slotSummaryForProposal = null;
+
+// G3 fix round: remember the last screen too, not just the group.
+// A reload used to drop you back to Catchup even though the group
+// survived. Stored per user, like the selected group.
+// G3 fix round 3: the key is per user (one key per user id), not one
+// shared key holding {user_id, screen}. The shared key was clobbered
+// whenever a second account signed in on the same browser profile
+// (the test tabs share one profile), so one user's screen overwrote
+// the other's. The old shared key is still read once and migrated,
+// so an existing stored screen is not lost.
+const SELECTED_SCREEN_KEY = "muse-friends.selected-screen";
+function selectedScreenKey(userId) { return SELECTED_SCREEN_KEY + ":" + userId; }
+function rememberScreen(userId, screen) {
+  try {
+    if (!window.localStorage || !userId) return;
+    window.localStorage.setItem(selectedScreenKey(userId), JSON.stringify({ screen }));
+    // Drop the legacy shared key once this user has their own — it
+    // must never again overwrite another user's screen.
+    const legacy = window.localStorage.getItem(SELECTED_SCREEN_KEY);
+    if (legacy) {
+      try { const p = JSON.parse(legacy); if (p && p.user_id === userId) window.localStorage.removeItem(SELECTED_SCREEN_KEY); } catch (e) { /* leave it */ }
+    }
+  } catch (e) { /* screen just won't survive a reload */ }
+}
+function restoreScreen(userId) {
+  try {
+    if (!window.localStorage || !userId) return null;
+    const raw = window.localStorage.getItem(selectedScreenKey(userId));
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed.screen === "string") return parsed.screen;
+    }
+    // Legacy shared key: adopt it once if it belongs to this user.
+    const legacy = window.localStorage.getItem(SELECTED_SCREEN_KEY);
+    if (!legacy) return null;
+    const parsed = JSON.parse(legacy);
+    if (parsed && parsed.user_id === userId && typeof parsed.screen === "string") {
+      window.localStorage.setItem(selectedScreenKey(userId), JSON.stringify({ screen: parsed.screen }));
+      window.localStorage.removeItem(SELECTED_SCREEN_KEY);
+      return parsed.screen;
+    }
+    return null;
+  } catch (e) { return null; }
+}
+// G3 fix round 2: the last signed-in user, so boot can restore the
+// screen (and, through loadAllInner, the group) before the session is
+// known. The screen is only a tab — which screen was open — and the
+// group is only ever applied after the membership check in
+// loadAllInner, so a different user signing in never inherits the
+// previous user's group.
+const LAST_USER_KEY = "muse-friends.last-user";
+function rememberLastUser(userId) {
+  try { if (window.localStorage) window.localStorage.setItem(LAST_USER_KEY, JSON.stringify({ user_id: userId })); } catch (e) { /* screen/group just won't restore */ }
+}
+function restoreLastUser() {
+  try {
+    if (!window.localStorage) return null;
+    const raw = window.localStorage.getItem(LAST_USER_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed.user_id === "string" ? parsed.user_id : null;
+  } catch (e) { return null; }
+}
+// Apply the stored screen once per page session. Boot calls this
+// synchronously from storage; the auth handlers and loadAllInner call
+// it again once the user is known, in case boot could not (no last
+// user stored yet). After it has run once, later loads must not snap
+// the user back to the stored screen — they may have navigated away,
+// and nav clicks already keep the stored screen current.
+let screenRestored = false;
+function applyStoredScreen(userId) {
+  if (screenRestored || !userId) return false;
+  const stored = restoreScreen(userId);
+  if (stored && document.getElementById("screen-" + stored)) {
+    showScreen(stored);
+    screenRestored = true;
+    return true;
+  }
+  return false;
+}
+function showScreen(name) {
+  document.querySelectorAll("nav button").forEach((b) => b.classList.toggle("active", b.dataset.screen === name));
+  document.querySelectorAll(".screen").forEach((sc) => sc.classList.toggle("active", sc.id === "screen-" + name));
+  persistScreenSelection(name);
+  // G3 fix round 2: the slot summary is only visible on the Proposal
+  // screen, so only load it when that screen is shown (see
+  // refreshSlotSummary). Loading it on every refresh cost two cold
+  // Edge Function calls even when the user was only looking at the board.
+  proposalScreenActive = (name === "proposal");
+  if (proposalScreenActive) refreshSlotSummary();
+}
+// Load the slot summary for the currently selected proposal, but only
+// while the Proposal screen is showing and only once per proposal.
+// Called from showScreen and from loadAllInner; never from anywhere
+// else, so a board refresh cannot pay for two Edge Function calls
+// the user cannot even see.
+async function refreshSlotSummary() {
+  if (!proposalScreenActive || !selectedProposalId) return;
+  if (slotSummaryForProposal === selectedProposalId) return;
+  const proposal = postsCache.find((p) => p.id === selectedProposalId) || null;
+  if (!proposal) return;
+  slotSummaryForProposal = selectedProposalId;
+  await loadSlotSummary(proposal, loadSeq);
+}
+
+// G3 fix round: one helper for in-flight feedback on every board
+// write button. The Create button used to look dead for 10-40s
+// while the proxy call ran, so a second tap created a duplicate
+// proposal. A busy button is disabled and says what it is doing;
+// it is always restored, even on error.
+async function withBusy(btn, busyText, fn) {
+  if (!btn) return fn();
+  if (btn.disabled) return undefined;
+  const original = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = busyText;
+  try { return await fn(); }
+  finally { btn.disabled = false; btn.textContent = original; }
+}
+// G3 fix round: clear the board at once when the group changes,
+// instead of leaving the old group's posts on screen until the
+// next refresh (they stayed for 60-90s). Bumping loadSeq also
+// aborts any in-flight load's renders.
+function clearBoardForGroupSwitch() {
+  loadSeq++;
+  postsCache = [];
+  boardReplyCounts = {};
+  boardVoteCounts = {};
+  renderList("list-posts", [], "Loading board…");
+  // G3 fix round 2: the "Showing N of N posts" count line is set by
+  // renderBoardPosts, not by renderList, so it used to keep showing
+  // the old group's count while the board said "Loading board…".
+  setText("board-filter-status", "Loading board…");
+  const transcriptEl = document.getElementById("board-transcript");
+  if (transcriptEl) transcriptEl.textContent = "Loading…";
+  const detailEl = document.getElementById("proposal-detail");
+  if (detailEl) detailEl.textContent = "Loading proposal…";
+  clearProposalPanels();
+  setBoardChecking();
+}
+// G3 fix round: clear every per-proposal panel, including the slot
+// summary and the "Voted: …" line. Switching proposals used to
+// clear the title but leave the old slot summary and vote line
+// showing as if they belonged to the new proposal.
+function clearProposalPanels() {
+  renderList("list-replies", [], "Loading replies…");
+  renderList("list-votes", [], "Loading votes…");
+  renderList("list-slot-summary", [], "No slots to show.");
+  setText("proposal-slot-status", "Loading slot summary…");
+  setText("proposal-conflict-status", "");
+  setText("proposal-status", "");
+  // G3 fix round 2: the panels are cleared, so the slot summary must
+  // load again for the new proposal when its screen opens.
+  slotSummaryForProposal = null;
+}
+// G3 fix round: keep the last-updated line visible while a refresh
+// runs, with a "checking…" state, instead of hiding it. The old
+// Refresh handler replaced the line with a bare "Checking…" and
+// a slow load left it looking blank.
+function setBoardChecking() {
+  const el = document.getElementById("board-updated-at");
+  if (!el) return;
+  el.textContent = lastRefreshAt
+    ? ("Checking for changes… (last updated " + lastRefreshAt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }) + ")")
+    : "Checking for changes…";
+}
 
 // Selected group, remembered across reloads (per user). G1 finding:
 // a reload silently reset the group to the first membership (gf & me),
 // which risks posting to the real group while looking at testgroup.
-// The stored value is {user_id, group_id}; a different user on the
-// same browser never reuses it.
+// G3 fix round 3: the key is per user (one key per user id), not one
+// shared key holding {user_id, group_id}. The shared key was clobbered
+// whenever a second account signed in on the same browser profile
+// (the test tabs share one profile), so one user's selection overwrote
+// the other's and the next reload reverted to the first group. The old
+// shared key is still read once and migrated, so an existing stored
+// selection is not lost.
 const SELECTED_GROUP_KEY = "muse-friends.selected-group";
+function selectedGroupKey(userId) { return SELECTED_GROUP_KEY + ":" + userId; }
 function rememberSelectedGroup(userId, groupId) {
-  try { if (window.localStorage) window.localStorage.setItem(SELECTED_GROUP_KEY, JSON.stringify({ user_id: userId, group_id: groupId })); } catch (e) { /* selection just won't survive a reload */ }
+  try {
+    if (!window.localStorage || !userId) return;
+    window.localStorage.setItem(selectedGroupKey(userId), JSON.stringify({ group_id: groupId }));
+    const legacy = window.localStorage.getItem(SELECTED_GROUP_KEY);
+    if (legacy) {
+      try { const p = JSON.parse(legacy); if (p && p.user_id === userId) window.localStorage.removeItem(SELECTED_GROUP_KEY); } catch (e) { /* leave it */ }
+    }
+  } catch (e) { /* selection just won't survive a reload */ }
 }
 function restoreSelectedGroup(userId) {
   try {
-    if (!window.localStorage) return null;
-    const raw = window.localStorage.getItem(SELECTED_GROUP_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    return parsed && parsed.user_id === userId && typeof parsed.group_id === "string" ? parsed.group_id : null;
+    if (!window.localStorage || !userId) return null;
+    const raw = window.localStorage.getItem(selectedGroupKey(userId));
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed.group_id === "string") return parsed.group_id;
+    }
+    // Legacy shared key: adopt it once if it belongs to this user.
+    const legacy = window.localStorage.getItem(SELECTED_GROUP_KEY);
+    if (!legacy) return null;
+    const parsed = JSON.parse(legacy);
+    if (parsed && parsed.user_id === userId && typeof parsed.group_id === "string") {
+      window.localStorage.setItem(selectedGroupKey(userId), JSON.stringify({ group_id: parsed.group_id }));
+      window.localStorage.removeItem(SELECTED_GROUP_KEY);
+      return parsed.group_id;
+    }
+    return null;
   } catch (e) { return null; }
+}
+// Forget a stored group selection (leave/delete group): only clears
+// the key when it holds that group, so another user's selection —
+// or this user's selection of a different group — is never touched.
+function forgetSelectedGroup(userId, groupId) {
+  try {
+    if (!window.localStorage || !userId) return;
+    const raw = window.localStorage.getItem(selectedGroupKey(userId));
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && parsed.group_id === groupId) window.localStorage.removeItem(selectedGroupKey(userId));
+    }
+    const legacy = window.localStorage.getItem(SELECTED_GROUP_KEY);
+    if (legacy) {
+      const parsed = JSON.parse(legacy);
+      if (parsed && parsed.user_id === userId && parsed.group_id === groupId) window.localStorage.removeItem(SELECTED_GROUP_KEY);
+    }
+  } catch (e) { /* selection just won't be forgotten */ }
+}
+// G3 fix round 3: persist a selection even when the user id is not
+// known yet at click time. The old handlers silently skipped the
+// write when currentUserId was null (a click landing before the first
+// load finished, or after a signed-out load nulled it), so the board
+// showed the new group while storage still held the old one — and the
+// next reload silently reverted. The cached session user is a second
+// source for the id; if neither is known yet, the pick is queued and
+// flushed by the next load once the user is known.
+let pendingGroupSelection = null;
+let pendingScreenSelection = null;
+function resolvePersistUserId() {
+  // Called only after the module has loaded, so cachedSessionUser
+  // (declared below) is already initialised by then.
+  if (currentUserId) return currentUserId;
+  if (cachedSessionUser && cachedSessionUser.id) return cachedSessionUser.id;
+  return null;
+}
+function persistGroupSelection(groupId) {
+  const uid = resolvePersistUserId();
+  if (uid) { rememberSelectedGroup(uid, groupId); pendingGroupSelection = null; }
+  else pendingGroupSelection = groupId;
+}
+function persistScreenSelection(screen) {
+  const uid = resolvePersistUserId();
+  if (uid) { rememberScreen(uid, screen); pendingScreenSelection = null; }
+  else pendingScreenSelection = screen;
 }
 
 // --- screen switching (Setup + Friends + board screens, V1) ---
 document.querySelectorAll("nav button").forEach((btn) => {
-  btn.addEventListener("click", () => {
-    document.querySelectorAll("nav button").forEach((b) => b.classList.remove("active"));
-    document.querySelectorAll(".screen").forEach((s) => s.classList.remove("active"));
-    btn.classList.add("active");
-    document.getElementById("screen-" + btn.dataset.screen).classList.add("active");
-  });
+  btn.addEventListener("click", () => showScreen(btn.dataset.screen));
 });
 
 function setText(elId, text) {
@@ -152,9 +402,19 @@ function renderBoardPosts() {
     const who = postAuthorNames[p.author_id] || "someone";
     const when = p.created_at ? new Date(p.created_at).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "";
     // Chat is not a proposal: show who said what, never "[proposed] (untitled)".
+    // G3 fix round: the board list used to show no replies and no
+    // vote counts at all — they were only visible in Proposal
+    // detail. Counts come from boardReplyCounts / boardVoteCounts,
+    // computed in loadAllInner from the loaded posts plus one
+    // votes query, so they update live with the list.
+    const replyCount = boardReplyCounts[p.id] || 0;
+    const vc = boardVoteCounts[p.id] || { yes: 0, maybe: 0, no: 0 };
+    const countsText = p.type === "proposal"
+      ? " · " + replyCount + (replyCount === 1 ? " reply" : " replies") + " · votes yes " + vc.yes + " / maybe " + vc.maybe + " / no " + vc.no
+      : "";
     const label = p.type === "chat"
       ? "chat — " + who + ": " + (p.body || "") + (when ? " (" + when + ")" : "")
-      : "[" + p.status + "] " + (p.title || "(untitled)") + " — " + who + (when ? " (" + when + ")" : "");
+      : "[" + p.status + "] " + (p.title || "(untitled)") + " — " + who + (when ? " (" + when + ")" : "") + countsText;
     return {
       label,
       onClick: async () => {
@@ -162,10 +422,12 @@ function renderBoardPosts() {
         // G3: clear the old proposal's detail first, so a slow load
         // never shows the previous proposal's title with the new
         // proposal's slot summary or votes (the mixed-data bug).
+        // G3 fix round: clear the slot summary and the "Voted: …"
+        // line too — they used to survive the switch and look like
+        // they belonged to the new proposal.
         const detailEl = document.getElementById("proposal-detail");
         if (detailEl) detailEl.textContent = "Loading proposal…";
-        renderList("list-replies", [], "Loading replies…");
-        renderList("list-votes", [], "Loading votes…");
+        clearProposalPanels();
         await loadAll();
       },
     };
@@ -249,8 +511,13 @@ async function loadSlotSummary(proposal, seq) {
     return;
   }
   if (statusEl) statusEl.textContent = "Loading slot summary…";
-  const agg = await callFunction("aggregated-availability", { group_id: selectedGroupId, start_at: proposal.data.starts_at, end_at: proposal.data.ends_at, slot_minutes: 60 });
-  const cc = await callFunction("conflict-check", { post_id: proposal.id });
+  // G3 fix round: the two summary calls used to run one after the
+  // other; they are independent, so run them together — a refresh
+  // was spending seconds here for no reason.
+  const [agg, cc] = await Promise.all([
+    callFunction("aggregated-availability", { group_id: selectedGroupId, start_at: proposal.data.starts_at, end_at: proposal.data.ends_at, slot_minutes: 60 }),
+    callFunction("conflict-check", { post_id: proposal.id }),
+  ]);
   if (stale()) return;
   if ((agg.error && !agg.data) || (cc.error && !cc.data)) {
     if (statusEl) statusEl.textContent = "Slot summary is not available right now. This can happen if you opted out of free/busy sharing, if the summary functions are not available, or if you are not an active member of this group — it does not mean the proposal is broken.";
@@ -275,6 +542,10 @@ async function loadSlotSummary(proposal, seq) {
       } catch (e) { /* names stay as ids fallback below */ }
       outstandingText = " Outstanding (not yet answered): " + outstandingIds.map((id) => names[id] || "someone").join(", ") + ".";
     }
+    // G3 fix round: this render happens after another await, so
+    // re-check staleness here too — a quick proposal switch used
+    // to let the old proposal's slot text land on the new one.
+    if (stale()) return;
     if (st === "confirmed") setText("proposal-conflict-status", "Conflict status: confirmed — all sharers are free for the whole window (" + freeCount + " of " + total + ").");
     else if (st === "conflict") setText("proposal-conflict-status", "Conflict status: conflict — the window does not work for everyone (" + freeCount + " of " + total + " sharers free). Busy names are never shown here." + outstandingText);
     else setText("proposal-conflict-status", "Conflict status: checking — " + freeCount + " of " + total + " sharers free so far, and the window is not fully covered yet." + outstandingText);
@@ -283,9 +554,24 @@ async function loadSlotSummary(proposal, seq) {
   }
 }
 
+// G3 fix round 2: the signed-in user, cached for the page session.
+// getUser() is a network call to Auth, and the old code called it on
+// every boot (three times), on every load, and on every board write —
+// most of why a refresh took seconds. The session already carries the
+// user: getSession() reads it locally (refreshing the token if it
+// expired), and the token is still validated server-side on every
+// query, so RLS is unchanged. Cleared on sign-out.
+let cachedSessionUser = null;
+function clearCachedUser() { cachedSessionUser = null; }
 async function currentUser() {
   if (!configured || !client) return null;
+  if (cachedSessionUser) return cachedSessionUser;
+  try {
+    const { data: { session } } = await client.auth.getSession();
+    if (session && session.user) { cachedSessionUser = session.user; return session.user; }
+  } catch (e) { /* fall through to getUser */ }
   const { data: { user } } = await client.auth.getUser();
+  if (user) cachedSessionUser = user;
   return user || null;
 }
 
@@ -330,9 +616,13 @@ async function callFunction(slug, body) {
 // same exposure as the Supabase session token supabase-js already
 // keeps there. If it were stolen it would give the same board-write
 // access the signed-in user already has in the PWA, and nothing
-// else — board-proxy has no endpoints for roles, invites, scopes,
-// token management, or deletion, and it re-checks membership,
-// role, and sharing scopes on every call.
+// else — board-proxy has no endpoints for invites, scopes, or
+// token management, and it re-checks membership, role, and sharing
+// scopes on every call. The one exception is member management
+// (G5): role-change, member-remove, and member-readd exist, but
+// they are Owner-only, all-groups-token only, and every call
+// writes an audit row — a stolen token still cannot do anything
+// the signed-in Owner could not already do in Settings.
 const PWA_BOARD_TOKEN_KEY = "muse-friends.pwa-board-token";
 const PWA_BOARD_TOKEN_NAME = "PWA — this browser";
 let pwaBoardTokenMemory = null;
@@ -428,8 +718,30 @@ function proxyErrorText(data, status) {
   if (code === "not_found") return "That proposal or group was not found.";
   if (code === "already_confirmed") return "This proposal is already confirmed.";
   if (code === "not_a_proposal") return "Only a proposal can be rejected.";
+  if (code === "invalid_role") return "That role cannot be assigned here — ownership cannot be transferred from this screen.";
+  if (code === "invalid_target") return "That member cannot be changed or removed this way." + detail;
+  if (code === "not_applicable") return "That member is not active in this group." + detail;
+  if (code === "invalid_user_id") return "That member was not found.";
+  if (code === "handle_taken") return "That handle is already taken — pick another one.";
+  if (code === "invalid_name") return "Group name must be 1 to 80 characters.";
   if (code) return "Board error (" + code + ")" + detail + ".";
   return "Board request failed (" + status + ").";
+}
+
+// Plain-language line for one audit_log row (G5): who did what to
+// whom, instead of the raw action code. Falls back to the code
+// itself for actions this version does not know.
+function auditLine(a, displayNames) {
+  const actor = (displayNames && displayNames[a.actor_id]) || a.actor_id || "someone";
+  const target = a.target_id ? ((displayNames && displayNames[a.target_id]) || a.target_id) : null;
+  const d = a.details || {};
+  if (a.action === "group_created") return actor + " created the group";
+  if (a.action === "member_added") return actor + " added " + target + " to the group" + (d.readded ? " (added back)" : "");
+  if (a.action === "member_removed") return actor + " removed " + target + " from the group" + (d.role ? " (was " + d.role + ")" : "");
+  if (a.action === "role_changed") return actor + " changed " + target + "’s role from " + (d.from_role || "?") + " to " + (d.to_role || "?");
+  if (a.action === "group_renamed") return actor + " renamed the group" + (d.name ? " to “" + d.name + "”" : "");
+  if (a.action === "group_deleted") return actor + " deleted the group";
+  return actor + ": " + a.action + (target ? " (" + target + ")" : "");
 }
 
 async function sha256Hex(text) {
@@ -485,6 +797,13 @@ async function loadAllInner() {
     // G3: genuinely signed out — stop the live listener and polling
     // too, so a signed-out tab never keeps refreshing.
     teardownRealtime();
+    clearCachedUser();
+    groupChosenExplicitly = false;
+    // G3 fix round 3: a selection queued before the user id was known
+    // belongs to the signed-out session — never flush it into the next
+    // user's session.
+    pendingGroupSelection = null;
+    pendingScreenSelection = null;
     membershipsCache = [];
     postsCache = [];
     allGroupsPostsCache = [];
@@ -513,28 +832,76 @@ async function loadAllInner() {
     .eq("status", "active");
   membershipsCache = (memberships || []).filter((m) => !m.groups || !m.groups.deleted_at);
   currentUserId = user.id;
-  if (selectedGroupId && !membershipsCache.find((m) => m.group_id === selectedGroupId)) {
-    selectedGroupId = null;
-    selectedProposalId = null;
-  }
-  if (!selectedGroupId) {
-    // G3: restore the group this user last looked at, if it is still
-    // one of their groups. Only if there is none stored do we fall
-    // back to the first membership — a reload must never silently
-    // drop you back into the first group.
-    const stored = restoreSelectedGroup(user.id);
-    if (stored && membershipsCache.find((m) => m.group_id === stored)) {
-      selectedGroupId = stored;
-    } else if (membershipsCache.length > 0) {
-      selectedGroupId = membershipsCache[0].group_id;
+  // G3 fix round 2: the user is known now, so the stored screen can
+  // be applied if boot could not (no last user stored yet), and the
+  // last user is recorded for the next boot's synchronous restore.
+  rememberLastUser(user.id);
+  // G3 fix round 3: flush any selection picked before the user id was
+  // known (a click landing before the first load finished used to be
+  // silently dropped). The normal restore below then reads it.
+  if (pendingScreenSelection) { rememberScreen(user.id, pendingScreenSelection); pendingScreenSelection = null; }
+  if (pendingGroupSelection) { rememberSelectedGroup(user.id, pendingGroupSelection); pendingGroupSelection = null; }
+  applyStoredScreen(user.id);
+  // G3 fix round 2: the stored group wins, unless the user picked a
+  // different group in this page session (group switches remember
+  // immediately, so storage already agrees with them). A first-group
+  // fallback is in-memory only and is NEVER written back to storage —
+  // writing it used to destroy the stored selection after one bad
+  // load, so every later restore came back as the first group (gf &
+  // me for a multi-group user, while a single-group user never
+  // noticed because their first group was the only group).
+  // G3 fix round 3: a stored group that is not in this load's
+  // memberships is IGNORED, not deleted. Deleting it on one miss
+  // meant a single transient memberships glitch permanently destroyed
+  // the stored selection; a genuinely left or deleted group is simply
+  // skipped on every load and overwritten by the next explicit pick.
+  const storedGroup = restoreSelectedGroup(user.id);
+  // G3 fix round 3: remember which group this load started with, so
+  // the re-persist below never writes a fallback. If the memberships
+  // in this load transiently miss the picked group, the group is
+  // nulled and the fallback picks the first group — persisting that
+  // would turn one glitch into a permanent flip.
+  const preResolveGroupId = selectedGroupId;
+  if (!groupChosenExplicitly && storedGroup && membershipsCache.find((m) => m.group_id === storedGroup)) {
+    if (selectedGroupId !== storedGroup) {
+      selectedGroupId = storedGroup;
+      selectedProposalId = null;
+    }
+  } else {
+    if (selectedGroupId && !membershipsCache.find((m) => m.group_id === selectedGroupId)) {
+      selectedGroupId = null;
+      selectedProposalId = null;
+    }
+    if (!selectedGroupId && membershipsCache.length > 0) {
+      selectedGroupId = membershipsCache[0].group_id; // in-memory fallback only — not remembered
     }
   }
-  if (selectedGroupId) rememberSelectedGroup(user.id, selectedGroupId);
+  // G3 fix round 3: storage must track what the board is actually
+  // showing. An explicit pick that happened before the user id was
+  // known (or in another tab sharing this profile) used to leave
+  // storage behind, so the next reload silently reverted to the first
+  // group. Re-persist the resolved group whenever it is the same
+  // group this load started with from an explicit pick — never a
+  // first-group fallback, which is only a default for a load with no
+  // stored selection (see preResolveGroupId above).
+  if (groupChosenExplicitly && selectedGroupId && selectedGroupId === preResolveGroupId && membershipsCache.find((m) => m.group_id === selectedGroupId)) {
+    rememberSelectedGroup(user.id, selectedGroupId);
+  }
   renderClickableList("list-groups", membershipsCache.map((m) => ({
     label: (m.groups ? m.groups.name : "(unnamed group)") + " (" + m.role + ")" + (m.groups && m.groups.handle ? " — " + m.groups.handle : ""),
     onClick: async () => {
       selectedGroupId = m.group_id;
       selectedProposalId = null;
+      // G3 fix round 2: an explicit pick is remembered immediately,
+      // so a refresh later cannot snap back to a different group.
+      // G3 fix round 3: persistGroupSelection also covers a pick made
+      // before the user id was known (queued, flushed on next load).
+      groupChosenExplicitly = true;
+      persistGroupSelection(m.group_id);
+      // G3 fix round: clear the old group's board at once — the
+      // previous group's posts used to stay on screen for 60-90s
+      // while the new load crawled.
+      clearBoardForGroupSwitch();
       await loadAll();
     },
   })), "No active groups yet.");
@@ -592,17 +959,39 @@ async function loadAllInner() {
     postsCache = found ? found.posts : [];
   }
   const rootPosts = postsCache.filter((p) => !p.parent_id);
+  // G3 fix round: reply counts from the loaded posts, vote counts
+  // from one votes query for this group's root posts. Without this
+  // the board list could never show replies or votes, however
+  // often it refreshed.
+  boardReplyCounts = {};
+  boardVoteCounts = {};
+  for (const p of postsCache) {
+    if (p.parent_id) boardReplyCounts[p.parent_id] = (boardReplyCounts[p.parent_id] || 0) + 1;
+  }
+  // G3 fix round 2: the votes query and the author-names query are
+  // independent and used to run one after the other — two sequential
+  // round trips before the board could render. Run them together.
+  const authorIds = [...new Set(postsCache.map((p) => p.author_id))];
+  const [boardVotesRes, profsRes] = await Promise.allSettled([
+    rootPosts.length > 0
+      ? client.from("votes").select("post_id, choice").in("post_id", rootPosts.map((p) => p.id))
+      : Promise.resolve({ data: [] }),
+    authorIds.length > 0
+      ? client.from("profiles").select("id, display_name").in("id", authorIds)
+      : Promise.resolve({ data: [] }),
+  ]);
+  const boardVotes = boardVotesRes.status === "fulfilled" ? (boardVotesRes.value.data || []) : [];
+  const profs = profsRes.status === "fulfilled" ? (profsRes.value.data || []) : [];
+  for (const v of boardVotes) {
+    const c = boardVoteCounts[v.post_id] || (boardVoteCounts[v.post_id] = { yes: 0, maybe: 0, no: 0 });
+    if (v.choice === "yes" || v.choice === "maybe" || v.choice === "no") c[v.choice] += 1;
+  }
+  if (seqStale()) return;
   // Resolve author names before rendering, so the board list shows
   // who said what, not just a status and a title. Chat posts have
   // no title, so without this they showed as "[proposed] (untitled)".
   postAuthorNames = {};
-  {
-    const authorIds = [...new Set(postsCache.map((p) => p.author_id))];
-    if (authorIds.length > 0) {
-      const { data: profs } = await client.from("profiles").select("id, display_name").in("id", authorIds);
-      for (const pr of (profs || [])) postAuthorNames[pr.id] = pr.display_name;
-    }
-  }
+  for (const pr of profs) postAuthorNames[pr.id] = pr.display_name;
   renderBoardPosts();
   renderCatchup();
 
@@ -675,17 +1064,17 @@ async function loadAllInner() {
     }
   }
   if (proposal) {
-    const { data: replies } = await client
-      .from("posts")
-      .select("id, title, body, author_id, created_at")
-      .eq("parent_id", proposal.id)
-      .is("deleted_at", null)
-      .order("created_at", { ascending: true });
+    // G3 fix round: replies, votes, and my own vote are independent
+    // queries — run them together instead of one after another.
+    const [repliesRes, votesRes, myVoteRes] = await Promise.all([
+      client.from("posts").select("id, title, body, author_id, created_at").eq("parent_id", proposal.id).is("deleted_at", null).order("created_at", { ascending: true }),
+      client.from("votes").select("choice").eq("post_id", proposal.id),
+      client.from("votes").select("choice").eq("post_id", proposal.id).eq("user_id", user.id).maybeSingle(),
+    ]);
+    if (seqStale()) return;
+    const replies = repliesRes.data;
     renderList("list-replies", (replies || []).map((r) => (r.body || r.title || "(reply)")), "No replies yet.");
-    const { data: votes } = await client
-      .from("votes")
-      .select("choice")
-      .eq("post_id", proposal.id);
+    const votes = votesRes.data;
     const counts = { yes: 0, maybe: 0, no: 0, other: 0 };
     for (const v of (votes || [])) {
       if (v.choice === "yes" || v.choice === "maybe" || v.choice === "no") counts[v.choice] += 1;
@@ -697,23 +1086,56 @@ async function loadAllInner() {
       "no: " + counts.no,
       "other: " + counts.other,
     ], "No votes yet.");
+    // G3 fix round: the "Voted: …" line is per proposal. Show it
+    // only when this user actually voted on this proposal, and
+    // clear it otherwise — it used to persist onto untouched
+    // proposals after a switch.
+    const myChoice = myVoteRes && myVoteRes.data && myVoteRes.data.choice;
+    setText("proposal-status", myChoice ? ("Voted: " + myChoice + ".") : "");
   } else {
     renderList("list-replies", [], "Select a proposal to see its replies.");
     renderList("list-votes", [], "Select a proposal to see its votes.");
   }
-  // Slot summary for the selected proposal (feature 1).
-  // G3: pass this load's sequence so a stale summary never renders.
-  if (!seqStale()) await loadSlotSummary(proposal, mySeq);
+  // Slot summary for the selected proposal (feature 1). G3 fix round
+  // 2: only load it while the Proposal screen is showing — it costs
+  // two cold Edge Function calls, and the summary is only visible on
+  // that screen. Switching to the Proposal screen loads it on demand
+  // (see refreshSlotSummary, called from showScreen).
+  if (!seqStale() && proposalScreenActive && proposal) {
+    slotSummaryForProposal = proposal.id;
+    await loadSlotSummary(proposal, mySeq);
+  }
   if (seqStale()) return;
 
   // Settings: members, audit, and my scopes for the selected group.
   if (seqStale()) return;
+  // G3 fix round: start the friends load now and let it run while
+  // the settings queries run — it only needs postsCache, which is
+  // already loaded, so there is no reason to wait for it last.
+  const friendsPromise = loadFriends(user, mySeq);
+  // G3 fix round: these are filled by the batched fetch below when
+  // a group is selected; declared here so the renders further down
+  // can read them (a const inside the if-block would not be).
+  let settingsTokens = null, settingsInvites = null, settingsGinv = null;
   if (selectedGroupId) {
-    const { data: members } = await client
-      .from("group_members")
-      .select("user_id, role, status")
-      .eq("group_id", selectedGroupId)
-      .order("role", { ascending: true });
+    // G3 fix round: these six queries are independent, but they
+    // used to run one after another — six round trips in a row is
+    // most of why a refresh took 30-60s. Run them together.
+    const [membersRes, auditRes, scopeRes, tokensRes, invitesRes, ginvRes] = await Promise.all([
+      client.from("group_members").select("user_id, role, status").eq("group_id", selectedGroupId).order("role", { ascending: true }),
+      client.from("audit_log").select("action, actor_id, target_id, details, created_at").eq("group_id", selectedGroupId).order("created_at", { ascending: false }).limit(50),
+      client.from("sharing_scopes").select("share_free_busy, share_event_titles, share_location, share_photos, quiet_hours_start, quiet_hours_end").eq("user_id", user.id).eq("group_id", selectedGroupId).maybeSingle(),
+      client.from("board_tokens").select("id, name, group_id, revoked_at, last_used_at, created_at").eq("user_id", user.id).order("created_at", { ascending: false }),
+      client.from("platform_invites").select("id, name, max_uses, uses, expires_at, revoked_at, created_at").eq("created_by", user.id).order("created_at", { ascending: false }),
+      client.from("group_invites").select("id, uses, max_uses, expires_at, created_at").eq("group_id", selectedGroupId).order("created_at", { ascending: false }),
+    ]);
+    if (seqStale()) return;
+    const members = membersRes.data;
+    const settingsAudit = auditRes.data;
+    const settingsScope = scopeRes.data;
+    settingsTokens = tokensRes.data;
+    settingsInvites = invitesRes.data;
+    settingsGinv = ginvRes.data;
     const memberIds = (members || []).map((m) => m.user_id);
     let displayNames = {};
     if (memberIds.length > 0) {
@@ -726,9 +1148,14 @@ async function loadAllInner() {
     const myMembership = membershipsCache.find((m) => m.group_id === selectedGroupId);
     const myRole = myMembership ? myMembership.role : null;
     // Members & roles — intervention surface: an Owner can change
-    // another member's role and remove a member here. You cannot
-    // change your own role, and you cannot remove yourself this way
-    // (use Leave in Settings). Non-Owners see a plain list.
+    // another member's role and remove a member here, and can add a
+    // removed member back. You cannot change your own role, and you
+    // cannot remove yourself this way (use Leave in Settings).
+    // G5: role-change and member-remove go through board-proxy, not
+    // direct PostgREST, so every change writes an audit row.
+    // Removal is a soft remove (status 'left'), never a hard
+    // delete, and it asks first — a two-step arm like delete-group.
+    // Non-Owners see a plain list.
     {
       const ul = document.getElementById("list-members");
       ul.replaceChildren();
@@ -738,7 +1165,7 @@ async function loadAllInner() {
       for (const m of (members || [])) {
         const li = document.createElement("li");
         li.textContent = (displayNames[m.user_id] || m.user_id) + " (" + m.role + ", " + m.status + ") ";
-        if (myRole === "Owner" && m.user_id !== user.id) {
+        if (myRole === "Owner" && m.user_id !== user.id && m.status === "active") {
           const sel = document.createElement("select");
           for (const r of ["Owner", "Admin", "Member", "Observer"]) {
             const opt = document.createElement("option"); opt.value = r; opt.textContent = r; if (r === m.role) opt.selected = true; sel.appendChild(opt);
@@ -746,36 +1173,51 @@ async function loadAllInner() {
           const changeBtn = document.createElement("button"); changeBtn.type = "button"; changeBtn.textContent = "Change role";
           changeBtn.addEventListener("click", async () => {
             if (sel.value === "Owner") { setText("settings-status", "Transferring ownership is not supported here — an Owner cannot hand ownership to someone else from this screen."); return; }
-            const { error: upErr } = await client.from("group_members").update({ role: sel.value }).eq("group_id", selectedGroupId).eq("user_id", m.user_id);
-            setText("settings-status", upErr ? "Could not change role: " + upErr.message : "Role changed to " + sel.value + ".");
+            await withBusy(changeBtn, "Changing…", async () => {
+              const { error } = await callBoardProxy({ action: "role-change", group_id: selectedGroupId, user_id: m.user_id, role: sel.value });
+              setText("settings-status", error ? "Could not change role: " + error.message : "Role changed to " + sel.value + ". This is recorded in the audit log.");
+            });
             await loadAll();
           });
+          let removeArmed = false;
           const removeBtn = document.createElement("button"); removeBtn.type = "button"; removeBtn.textContent = "Remove";
           removeBtn.addEventListener("click", async () => {
-            const { error: delErr } = await client.from("group_members").delete().eq("group_id", selectedGroupId).eq("user_id", m.user_id);
-            setText("settings-status", delErr ? "Could not remove member: " + delErr.message : "Member removed from this group.");
+            if (!removeArmed) {
+              removeArmed = true;
+              removeBtn.textContent = "Confirm remove?";
+              setText("settings-status", "Remove " + (displayNames[m.user_id] || m.user_id) + " from this group? They will lose access at once, but this is recorded in the audit log and an Owner can add them back. Tap the button again to confirm.");
+              return;
+            }
+            await withBusy(removeBtn, "Removing…", async () => {
+              const { error } = await callBoardProxy({ action: "member-remove", group_id: selectedGroupId, user_id: m.user_id });
+              setText("settings-status", error ? "Could not remove member: " + error.message : "Member removed from this group. This is recorded in the audit log, and an Owner can add them back.");
+            });
+            removeArmed = false;
+            removeBtn.textContent = "Remove";
             await loadAll();
           });
           li.appendChild(sel); li.appendChild(changeBtn); li.appendChild(removeBtn);
+        }
+        if (myRole === "Owner" && m.user_id !== user.id && m.status === "left") {
+          const readdBtn = document.createElement("button"); readdBtn.type = "button"; readdBtn.textContent = "Add back";
+          readdBtn.addEventListener("click", async () => {
+            await withBusy(readdBtn, "Adding back…", async () => {
+              const { error } = await callBoardProxy({ action: "member-readd", group_id: selectedGroupId, user_id: m.user_id });
+              setText("settings-status", error ? "Could not add member back: " + error.message : "Member added back to this group. This is recorded in the audit log.");
+            });
+            await loadAll();
+          });
+          li.appendChild(readdBtn);
         }
         ul.appendChild(li);
       }
     }
     // Audit: RLS returns rows only to Owner/Admin; anyone else sees [].
-    const { data: audit } = await client
-      .from("audit_log")
-      .select("action, actor_id, created_at")
-      .eq("group_id", selectedGroupId)
-      .order("created_at", { ascending: false })
-      .limit(50);
-    renderList("list-audit", (audit || []).map((a) => a.created_at + " — " + a.action), "No audit entries visible (Owner/Admin only, or none yet).");
+    // G5: rows now say who did what to whom, in plain words.
+    const audit = settingsAudit;
+    renderList("list-audit", (audit || []).map((a) => a.created_at + " — " + auditLine(a, displayNames)), "No audit entries visible (Owner/Admin only, or none yet).");
     // My scopes: own row only, by RLS.
-    const { data: scope } = await client
-      .from("sharing_scopes")
-      .select("share_free_busy, share_event_titles, share_location, share_photos, quiet_hours_start, quiet_hours_end")
-      .eq("user_id", user.id)
-      .eq("group_id", selectedGroupId)
-      .maybeSingle();
+    const scope = settingsScope;
     document.getElementById("scope-free-busy").checked = scope ? scope.share_free_busy : true;
     document.getElementById("scope-titles").checked = scope ? scope.share_event_titles : false;
     document.getElementById("scope-location").checked = scope ? scope.share_location : false;
@@ -804,11 +1246,7 @@ async function loadAllInner() {
   // Muse access: my board tokens (metadata only — the plaintext token
   // is never stored, so it cannot be listed here again).
   if (user) {
-    const { data: tokens } = await client
-      .from("board_tokens")
-      .select("id, name, group_id, revoked_at, last_used_at, created_at")
-      .eq("user_id", user.id)
-      .order("created_at", { ascending: false });
+    const tokens = selectedGroupId ? settingsTokens : (await client.from("board_tokens").select("id, name, group_id, revoked_at, last_used_at, created_at").eq("user_id", user.id).order("created_at", { ascending: false })).data;
     const ul = document.getElementById("list-board-tokens");
     ul.replaceChildren();
     if (!tokens || tokens.length === 0) {
@@ -835,11 +1273,7 @@ async function loadAllInner() {
   }
   // Platform invites: codes I created (metadata only, plaintext never stored).
   if (user) {
-    const { data: invites } = await client
-      .from("platform_invites")
-      .select("id, name, max_uses, uses, expires_at, revoked_at, created_at")
-      .eq("created_by", user.id)
-      .order("created_at", { ascending: false });
+    const invites = selectedGroupId ? settingsInvites : (await client.from("platform_invites").select("id, name, max_uses, uses, expires_at, revoked_at, created_at").eq("created_by", user.id).order("created_at", { ascending: false })).data;
     const ul2 = document.getElementById("list-platform-invites");
     ul2.replaceChildren();
     if (!invites || invites.length === 0) {
@@ -875,7 +1309,7 @@ async function loadAllInner() {
       if (!selectedGroupId) {
         const li = document.createElement("li"); li.textContent = "Select a group to see its invites."; ul.appendChild(li);
       } else {
-        const { data: ginv } = await client.from("group_invites").select("id, uses, max_uses, expires_at, created_at").eq("group_id", selectedGroupId).order("created_at", { ascending: false });
+        const ginv = settingsGinv;
         if (!ginv || ginv.length === 0) {
           const li = document.createElement("li"); li.textContent = "No group invites (or you are not an Owner/Admin of this group)."; ul.appendChild(li);
         }
@@ -893,12 +1327,18 @@ async function loadAllInner() {
       }
     }
   }
-  await loadFriends(user);
-  // G3: this load finished current — stamp it, and make sure the
-  // live listener is running for this session.
+  // G3 fix round 2: stamp the refresh and start the live listener
+  // BEFORE the friends load finishes. The friend-list function call
+  // is slow when cold, and the board is already rendered by now, so
+  // making the Refresh button and the next load wait for it only
+  // made everything feel slower. The friends load still runs; it
+  // just no longer blocks this load from finishing — its renders are
+  // guarded by the load sequence, so a stale one cannot overwrite a
+  // newer load's Friends screen.
   lastRefreshAt = new Date();
   updateBoardUpdatedAt();
   setupRealtime();
+  friendsPromise.catch(() => { /* friends just won't update this load */ });
 }
 
 // --- G3: realtime / refresh ---
@@ -1016,7 +1456,7 @@ if (typeof document !== "undefined" && document.addEventListener) {
 // --- Friends: list, requests, add, remove, make a group with friends.
 // Names come from the friend-list function, because profiles RLS would
 // hide a friend who shares no group with you yet.
-async function loadFriends(user) {
+async function loadFriends(user, seq) {
   if (!user) {
     renderList("list-friends", [], "Sign in to see your friends.");
     renderList("list-friend-requests", [], "Sign in to see friend requests.");
@@ -1024,6 +1464,10 @@ async function loadFriends(user) {
     return;
   }
   const { data, error } = await callFunction("friend-list", {});
+  // G3 fix round 2: this load may have finished after a newer one
+  // started (friends now loads without blocking the board) — never
+  // render a stale Friends screen over a newer load's.
+  if (seq !== undefined && seq !== loadSeq) return;
   const friends = (data && data.friends) || [];
   if (error) {
     renderList("list-friends", [], "Could not load friends.");
@@ -1190,6 +1634,8 @@ document.getElementById("form-create-group").addEventListener("submit", async (e
   }
   selectedGroupId = data.group.id;
   selectedProposalId = null;
+  groupChosenExplicitly = true;
+  persistGroupSelection(data.group.id);
   setText("create-group-status", "Created group: " + data.group.name);
   await loadAll();
 });
@@ -1247,6 +1693,8 @@ document.getElementById("form-join-group").addEventListener("submit", async (e) 
   }
   selectedGroupId = data.group_id;
   selectedProposalId = null;
+  groupChosenExplicitly = true;
+  persistGroupSelection(data.group_id);
   setText("join-status", data.already_member ? "You are already a member of this group." : "Joined the group.");
   await loadAll();
 });
@@ -1255,14 +1703,27 @@ document.getElementById("form-join-group").addEventListener("submit", async (e) 
 document.getElementById("board-group").addEventListener("change", async (e) => {
   selectedGroupId = e.target.value || null;
   selectedProposalId = null;
+  // G3 fix round 2: an explicit pick is remembered immediately, so a
+  // refresh later cannot snap back to a different group.
+  // G3 fix round 3: persistGroupSelection also covers a pick made
+  // before the user id was known (queued, flushed on next load).
+  groupChosenExplicitly = true;
+  if (selectedGroupId) persistGroupSelection(selectedGroupId);
+  // G3 fix round: clear the old group's board at once (see above).
+  clearBoardForGroupSwitch();
   await loadAll();
 });
 
 // G3: manual refresh — re-checks the board right now. The same
 // loadAll() the live updates use, so it can never disagree with them.
-document.getElementById("btn-refresh-board").addEventListener("click", async () => {
-  setText("board-updated-at", "Checking for changes…");
-  await loadAll();
+document.getElementById("btn-refresh-board").addEventListener("click", async (e) => {
+  // G3 fix round: disable while checking, and keep the last-updated
+  // time visible with a "checking…" state instead of hiding it.
+  await withBusy(e.target, "Checking…", async () => {
+    setBoardChecking();
+    await loadAll();
+    updateBoardUpdatedAt();
+  });
 });
 
 document.getElementById("form-create-proposal").addEventListener("submit", async (e) => {
@@ -1295,20 +1756,30 @@ document.getElementById("form-create-proposal").addEventListener("submit", async
     setText("create-proposal-status", "A proposal needs an end time after its start time.");
     return;
   }
-  // G1: create via board-proxy, not a direct PostgREST insert, so
-  // the server's slot validation (and membership/role checks) apply
-  // to human proposals exactly as they do to Muse proposals.
-  const { data: result, error } = await callBoardProxy({
-    action: "propose", group_id: selectedGroupId, title, body: body || null, data,
+  // G3 fix round: disable the Create button while submitting and
+  // say so — the button used to look dead for 10-40s, so a second
+  // tap created a duplicate proposal. Clear the form on success.
+  const submitBtn = e.target.querySelector('button[type="submit"]');
+  setText("create-proposal-status", "Creating proposal…");
+  await withBusy(submitBtn, "Creating…", async () => {
+    // G1: create via board-proxy, not a direct PostgREST insert, so
+    // the server's slot validation (and membership/role checks) apply
+    // to human proposals exactly as they do to Muse proposals.
+    const { data: result, error } = await callBoardProxy({
+      action: "propose", group_id: selectedGroupId, title, body: body || null, data,
+    });
+    const post = result && result.post ? result.post : null;
+    if (error || !post) {
+      setText("create-proposal-status", "Could not create proposal: " + (error ? error.message : "unknown error"));
+      return;
+    }
+    selectedProposalId = post.id;
+    // Clear the form so a second submit cannot re-create the same proposal.
+    const form = document.getElementById("form-create-proposal");
+    if (form) form.reset();
+    setText("create-proposal-status", "Proposal created.");
+    await loadAll();
   });
-  const post = result && result.post ? result.post : null;
-  if (error || !post) {
-    setText("create-proposal-status", "Could not create proposal: " + (error ? error.message : "unknown error"));
-    return;
-  }
-  selectedProposalId = post.id;
-  setText("create-proposal-status", "Proposal created.");
-  await loadAll();
 });
 
 document.getElementById("form-availability").addEventListener("submit", async (e) => {
@@ -1325,17 +1796,25 @@ document.getElementById("form-availability").addEventListener("submit", async (e
   // server enforces the free/busy sharing scope (403 if the user
   // opted out) and the window validation. Rows carry free/busy +
   // times only; no titles are stored here.
-  const { error } = await callBoardProxy({
-    action: "availability", group_id: selectedGroupId,
-    start_at: new Date(starts).toISOString(),
-    end_at: new Date(ends).toISOString(),
-    status,
+  const submitBtn = e.target.querySelector('button[type="submit"]');
+  await withBusy(submitBtn, "Adding…", async () => {
+    const { error } = await callBoardProxy({
+      action: "availability", group_id: selectedGroupId,
+      start_at: new Date(starts).toISOString(),
+      end_at: new Date(ends).toISOString(),
+      status,
+    });
+    if (error) {
+      setText("availability-status", "Could not add availability: " + error.message);
+      return;
+    }
+    setText("availability-status", "Availability added (" + status + ").");
+    // G3 fix round 2: clear the fields after a successful add, like
+    // the proposal form already does — otherwise the same slot sits
+    // there looking unsubmitted.
+    document.getElementById("form-availability").reset();
+    await loadAll();
   });
-  if (error) {
-    setText("availability-status", "Could not add availability: " + error.message);
-    return;
-  }
-  setText("availability-status", "Availability added (" + status + ").");
 });
 
 // --- Chat: plain message, no proposal ---
@@ -1349,14 +1828,17 @@ document.getElementById("form-chat").addEventListener("submit", async (e) => {
   if (!body) { setText("chat-status", "Write a message first."); return; }
   // G1: send via board-proxy, not a direct PostgREST insert, so the
   // server's membership/role checks apply to chat too.
-  const { error } = await callBoardProxy({ action: "chat", group_id: selectedGroupId, body });
-  if (error) {
-    setText("chat-status", "Could not send message: " + error.message);
-    return;
-  }
-  if (input) input.value = "";
-  setText("chat-status", "Sent.");
-  await loadAll();
+  const submitBtn = e.target.querySelector('button[type="submit"]');
+  await withBusy(submitBtn, "Sending…", async () => {
+    const { error } = await callBoardProxy({ action: "chat", group_id: selectedGroupId, body });
+    if (error) {
+      setText("chat-status", "Could not send message: " + error.message);
+      return;
+    }
+    if (input) input.value = "";
+    setText("chat-status", "Sent.");
+    await loadAll();
+  });
 });
 
 // --- Proposal: reply, counter-propose, vote, confirm, reject ---
@@ -1381,33 +1863,36 @@ async function createReply(prefix) {
 }
 document.getElementById("form-reply").addEventListener("submit", async (e) => {
   e.preventDefault();
-  await createReply("");
+  await withBusy(e.target.querySelector('button[type="submit"]'), "Sending…", async () => { await createReply(""); });
 });
-document.getElementById("btn-counter").addEventListener("click", async () => {
-  await createReply("[Counter-proposal] ");
+document.getElementById("btn-counter").addEventListener("click", async (e) => {
+  await withBusy(e.target, "Sending…", async () => { await createReply("[Counter-proposal] "); });
 });
 
-async function vote(choice) {
+async function vote(choice, btn) {
   const user = await currentUser();
   if (!user || !selectedProposalId) { setText("proposal-status", "Sign in and select a proposal first."); return; }
-  // G1: vote via board-proxy, not a direct votes upsert, so the
-  // server rejects votes on a rejected proposal with 409 and
-  // re-checks membership/role. One vote per user is kept by the
-  // proxy's upsert on (post_id, user_id).
-  const { error } = await callBoardProxy({
-    action: "vote", group_id: selectedGroupId, post_id: selectedProposalId, choice,
+  await withBusy(btn, "Voting…", async () => {
+    // G1: vote via board-proxy, not a direct votes upsert, so the
+    // server rejects votes on a rejected proposal with 409 and
+    // re-checks membership/role. One vote per user is kept by the
+    // proxy's upsert on (post_id, user_id).
+    const { error } = await callBoardProxy({
+      action: "vote", group_id: selectedGroupId, post_id: selectedProposalId, choice,
+    });
+    if (error) { setText("proposal-status", "Could not vote: " + error.message); return; }
+    setText("proposal-status", "Voted: " + choice + ".");
+    await loadAll();
   });
-  if (error) { setText("proposal-status", "Could not vote: " + error.message); return; }
-  setText("proposal-status", "Voted: " + choice + ".");
-  await loadAll();
 }
-document.getElementById("btn-vote-yes").addEventListener("click", () => vote("yes"));
-document.getElementById("btn-vote-maybe").addEventListener("click", () => vote("maybe"));
-document.getElementById("btn-vote-no").addEventListener("click", () => vote("no"));
+document.getElementById("btn-vote-yes").addEventListener("click", (e) => vote("yes", e.target));
+document.getElementById("btn-vote-maybe").addEventListener("click", (e) => vote("maybe", e.target));
+document.getElementById("btn-vote-no").addEventListener("click", (e) => vote("no", e.target));
 
-document.getElementById("btn-confirm").addEventListener("click", async () => {
+document.getElementById("btn-confirm").addEventListener("click", async (e) => {
   const user = await currentUser();
   if (!user || !selectedProposalId) { setText("proposal-status", "Sign in and select a proposal first."); return; }
+  await withBusy(e.target, "Confirming…", async () => {
   // G1: confirm via board-proxy, not a direct posts.update. The
   // proxy runs the conflict-check server-side and only confirms
   // when every sharer is free for the whole window — it 409s on
@@ -1421,6 +1906,7 @@ document.getElementById("btn-confirm").addEventListener("click", async () => {
   }
   setText("proposal-status", "Proposal confirmed.");
   await loadAll();
+  });
 });
 
 // G1: Reject button — the PWA had no way to reject at all, so
@@ -1430,19 +1916,21 @@ document.getElementById("btn-confirm").addEventListener("click", async () => {
 // confirm calls on a rejected proposal 409. No other PWA path
 // creates a rejected proposal. The reason input is optional —
 // an empty reason still rejects, with no reason stored.
-document.getElementById("btn-reject").addEventListener("click", async () => {
+document.getElementById("btn-reject").addEventListener("click", async (e) => {
   const user = await currentUser();
   if (!user || !selectedProposalId) { setText("proposal-status", "Sign in and select a proposal first."); return; }
   const reasonInput = document.getElementById("reject-reason");
   const reason = reasonInput ? reasonInput.value.trim() : "";
-  const { error } = await callBoardProxy({ action: "reject", post_id: selectedProposalId, reason });
-  if (error) {
-    setText("proposal-status", "Could not reject: " + error.message);
-    return;
-  }
-  if (reasonInput) reasonInput.value = "";
-  setText("proposal-status", "Proposal rejected.");
-  await loadAll();
+  await withBusy(e.target, "Rejecting…", async () => {
+    const { error } = await callBoardProxy({ action: "reject", post_id: selectedProposalId, reason });
+    if (error) {
+      setText("proposal-status", "Could not reject: " + error.message);
+      return;
+    }
+    if (reasonInput) reasonInput.value = "";
+    setText("proposal-status", "Proposal rejected.");
+    await loadAll();
+  });
 });
 
 // --- Settings: board tokens for my Muse ---
@@ -1591,8 +2079,15 @@ document.getElementById("btn-leave").addEventListener("click", async () => {
     setText("settings-status", "Could not leave: " + (error ? error.message : "no membership row was updated."));
     return;
   }
+  const leftGroupId = selectedGroupId;
   selectedGroupId = null;
   selectedProposalId = null;
+  // G3 fix round 2: the group just left is no longer an explicit
+  // choice — let the next load restore from storage (or fall back).
+  groupChosenExplicitly = false;
+  // G3 fix round 3: forget the stored selection for the group just
+  // left, so a later load never restores a group with no membership.
+  if (leftGroupId) forgetSelectedGroup(user.id, leftGroupId);
   setText("settings-status", "Left the group. You no longer have access to it.");
   await loadAll();
 });
@@ -1651,40 +2146,94 @@ document.querySelectorAll("[data-setup-step]").forEach((b) => {
   });
 });
 
-// --- test-phase username sign-in ---
+// --- username sign-in (G2: real-email login) ---
 // Supabase Auth signs in with an email address, not a bare username.
-// For testing, a username maps to a synthetic email behind the scenes:
-//   <username>@muse-friends.test
-// This keeps sign-in simple and keeps usernames unique, because Auth
-// rejects a duplicate email. Later, real-email login can be added by
-// storing a real email in Auth and resolving a username to that email
-// server-side (an Edge Function, so one user's email is never exposed
-// to another user through a public lookup). No service-role key is
-// used here; this runs in the browser with the anon key only.
+// A user's Auth email is their real email once they have set one
+// (at sign-up, or in Settings), or the synthetic
+// <username>@muse-friends.test otherwise. The PWA cannot construct
+// the email from the username for real-email accounts, and a public
+// username -> email lookup would expose every user's real email —
+// so sign-in goes through the auth-signin Edge Function, which
+// resolves the username server-side and returns a session. The
+// email is never exposed to an unauthenticated caller: a failed
+// login returns only `invalid_login`, whether the username does not
+// exist or the password is wrong.
+// Fallback: if the function itself errors (network, 5xx), the PWA
+// tries a direct synthetic-email sign-in, so existing synthetic
+// accounts keep working even if the function is down. A 400
+// `invalid_login` is a credential failure, not an outage, and does
+// not fall back.
 function usernameToEmail(username) {
   const clean = (username || "").trim().toLowerCase();
   if (!/^[a-z0-9_-]{3,30}$/.test(clean)) return null;
   return clean + "@muse-friends.test";
 }
+async function signInWithUsername(username, password) {
+  const clean = (username || "").trim().toLowerCase();
+  if (!/^[a-z0-9_-]{3,30}$/.test(clean)) return { error: { message: "Username must be 3 to 30 characters: letters, numbers, underscore, hyphen." } };
+  if (!password) return { error: { message: "Enter your password." } };
+  let res = null;
+  try {
+    res = await fetch(SUPABASE_URL + "/functions/v1/auth-signin", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "apikey": SUPABASE_ANON_KEY },
+      body: JSON.stringify({ username: clean, password }),
+    });
+  } catch (e) {
+    res = null; // network failure: fall through to the fallback
+  }
+  if (res && res.ok) {
+    let data = null;
+    try { data = await res.json(); } catch (e) { data = null; }
+    const session = data && data.session;
+    if (session && session.access_token && session.refresh_token) {
+      const { error } = await client.auth.setSession({ access_token: session.access_token, refresh_token: session.refresh_token });
+      if (!error) return { error: null };
+    }
+    return { error: { message: "Sign-in failed. Try again." } };
+  }
+  if (res && res.status === 400) {
+    return { error: { message: "Invalid username or password." } };
+  }
+  // The function errored (5xx) or the request failed: fall back to
+  // a direct synthetic-email sign-in for accounts that still use
+  // one. Real-email accounts cannot sign in this way — they need
+  // the function — so a failure here means sign-in is unavailable.
+  const email = usernameToEmail(clean);
+  if (!email) return { error: { message: "Username must be 3 to 30 characters: letters, numbers, underscore, hyphen." } };
+  const { error } = await client.auth.signInWithPassword({ email, password });
+  if (error) return { error: { message: "Invalid username or password." } };
+  return { error: null };
+}
 function setAuthStatus(text) {
   const el = document.getElementById("auth-status");
   if (el) el.textContent = text;
 }
+// G3 fix round 2: the display name is cached for the page session
+// too — refreshAuthStatus runs on boot and on every auth event, and
+// it used to re-query profiles each time.
+let cachedDisplayName = null;
 async function refreshAuthStatus() {
   if (!configured || !client) return;
-  const { data: { user } } = await client.auth.getUser();
+  const user = await currentUser();
   if (user) {
-    const { data: profile } = await client.from("profiles").select("display_name").eq("id", user.id).maybeSingle();
-    setAuthStatus("Signed in as " + (profile && profile.display_name ? profile.display_name : user.email));
+    if (cachedDisplayName === null) {
+      const { data: profile } = await client.from("profiles").select("display_name").eq("id", user.id).maybeSingle();
+      cachedDisplayName = (profile && profile.display_name) ? profile.display_name : user.email;
+    }
+    setAuthStatus("Signed in as " + cachedDisplayName);
   } else {
+    cachedDisplayName = null;
     setAuthStatus("Not signed in. Test phase: sign in with a username, not an email.");
   }
+  await refreshRecoveryEmail();
 }
 async function doSignUp() {
   if (!configured) { alert("Configure Supabase first."); return; }
   const username = document.getElementById("auth-username").value;
   const password = document.getElementById("auth-password").value;
   const inviteCode = (document.getElementById("auth-invite-code") ? document.getElementById("auth-invite-code").value.trim() : "");
+  const recoveryEmail = (document.getElementById("auth-recovery-email") ? document.getElementById("auth-recovery-email").value.trim() : "");
   const email = usernameToEmail(username);
   if (!email) { alert("Username must be 3 to 30 characters: letters, numbers, underscore, hyphen."); return; }
   if (!password || password.length < 8) { alert("Password must be at least 8 characters."); return; }
@@ -1700,21 +2249,26 @@ async function doSignUp() {
   // Invite-only admission: platform-signup is unauthenticated
   // (verify_jwt false) and creates the account server-side after
   // validating the code. Direct Auth signUp is disabled, so this
-  // call cannot be bypassed with the anon key.
+  // call cannot be bypassed with the anon key. An optional recovery
+  // email (G2) makes the Auth user use that real inbox instead of
+  // the synthetic one — without it, a forgotten password cannot be
+  // recovered until one is added in Settings.
+  const signupBody = { username: username.trim().toLowerCase(), password, invite_code: inviteCode };
+  if (recoveryEmail) signupBody.email = recoveryEmail;
   const res = await fetch(SUPABASE_URL + "/functions/v1/platform-signup", {
     method: "POST",
     headers: { "Content-Type": "application/json", "apikey": SUPABASE_ANON_KEY },
-    body: JSON.stringify({ username: username.trim().toLowerCase(), password, invite_code: inviteCode }),
+    body: JSON.stringify(signupBody),
   });
   let data = null;
   try { data = await res.json(); } catch (e) { data = null; }
   if (!res.ok) {
-    alert(data && data.error === "username_taken" ? "That username is already taken." : data && data.error === "invalid_invite" ? "That invite code is invalid, expired, revoked, or already used." : "Sign-up failed: " + (data && data.error ? data.error : res.status));
+    alert(data && data.error === "username_taken" ? "That username is already taken." : data && data.error === "invalid_invite" ? "That invite code is invalid, expired, revoked, or already used." : data && data.error === "invalid_email" ? "That recovery email does not look like a real email address." : "Sign-up failed: " + (data && data.error ? data.error : res.status));
     await refreshAuthStatus();
     if (signupBtn) signupBtn.disabled = false;
     return;
   }
-  const { error } = await client.auth.signInWithPassword({ email, password });
+  const { error } = await signInWithUsername(username, password);
   if (signupBtn) signupBtn.disabled = false;
   if (error) { alert("Account created, but sign-in failed: " + error.message); return; }
   setAuthStatus("Signed up. Loading your groups.");
@@ -1728,9 +2282,7 @@ async function doSignIn() {
   if (!configured) { alert("Configure Supabase first."); return; }
   const username = document.getElementById("auth-username").value;
   const password = document.getElementById("auth-password").value;
-  const email = usernameToEmail(username);
-  if (!email) { alert("Username must be 3 to 30 characters: letters, numbers, underscore, hyphen."); return; }
-  const { error } = await client.auth.signInWithPassword({ email, password });
+  const { error } = await signInWithUsername(username, password);
   if (error) { alert(error.message); return; }
   await refreshAuthStatus();
   await loadAll();
@@ -1745,6 +2297,96 @@ document.getElementById("btn-signup").addEventListener("click", doSignUp);
 document.getElementById("btn-signin").addEventListener("click", doSignIn);
 document.getElementById("btn-signout").addEventListener("click", doSignOut);
 document.getElementById("form-auth").addEventListener("submit", (e) => { e.preventDefault(); doSignIn(); });
+
+// --- G2: forgot password + reset landing + recovery email ---
+// Forgot password: the caller only knows the username. The
+// password-reset-request function resolves it server-side and
+// always answers with the same generic message, whether the
+// username exists or has a recovery email — so the status line
+// below never reveals which.
+document.getElementById("btn-forgot").addEventListener("click", () => {
+  const form = document.getElementById("form-forgot");
+  if (form) form.hidden = !form.hidden;
+});
+document.getElementById("form-forgot").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const username = document.getElementById("forgot-username").value;
+  setText("forgot-status", "Sending…");
+  let res = null;
+  try {
+    res = await fetch(SUPABASE_URL + "/functions/v1/password-reset-request", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "apikey": SUPABASE_ANON_KEY },
+      body: JSON.stringify({ username: (username || "").trim().toLowerCase() }),
+    });
+  } catch (err) { res = null; }
+  if (!res) { setText("forgot-status", "Could not reach the server. Try again."); return; }
+  let data = null;
+  try { data = await res.json(); } catch (err) { data = null; }
+  setText("forgot-status", (data && data.message) || "If that username has a recovery email, a reset link has been sent.");
+});
+// Recovery landing: a reset link lands here with type=recovery in
+// the URL hash, and supabase-js establishes the recovery session
+// from it. Show the set-a-new-password form; the user is signed in
+// on that session, so updateUser works. After a successful change,
+// clear the hash so a reload does not re-show the form.
+function showResetForm() {
+  const box = document.getElementById("reset-password");
+  if (box) box.hidden = false;
+}
+function maybeShowResetForm() {
+  if ((window.location.hash || "").includes("type=recovery")) showResetForm();
+}
+document.getElementById("form-reset-password").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const password = document.getElementById("reset-new-password").value;
+  if (!password || password.length < 8) { setText("reset-status", "Password must be at least 8 characters."); return; }
+  setText("reset-status", "Setting your new password…");
+  const { error } = await client.auth.updateUser({ password });
+  if (error) { setText("reset-status", "Could not set the new password: " + error.message + " The link may have expired — request a fresh one."); return; }
+  setText("reset-status", "Password changed. You are signed in with your new password.");
+  if (window.history && window.history.replaceState) {
+    window.history.replaceState(null, "", window.location.pathname + window.location.search);
+  }
+  document.getElementById("reset-new-password").value = "";
+  await refreshAuthStatus();
+  await loadAll();
+});
+// Settings — recovery email: shows the current state (none,
+// pending confirmation, or set) and lets the owner set or change
+// it. The change itself goes through the set-recovery-email
+// function, which confirms real-email changes by link and applies
+// synthetic-to-real changes immediately (see its header comment).
+async function refreshRecoveryEmail() {
+  const line = document.getElementById("recovery-email-status");
+  if (!line || !configured || !client) return;
+  const { data } = await client.auth.getUser();
+  const user = data && data.user;
+  if (!user) { line.textContent = "Sign in to see your recovery email."; return; }
+  if (user.new_email) {
+    line.textContent = "Recovery email pending confirmation: " + user.new_email + " — check that inbox and click the link.";
+  } else if (user.email && user.email.toLowerCase().endsWith("@muse-friends.test")) {
+    line.textContent = "No recovery email set — if you forget your password, there is no way back. Add a real email below.";
+  } else if (user.email) {
+    line.textContent = "Recovery email set: " + user.email + ". Password resets for this account go there.";
+  } else {
+    line.textContent = "No recovery email set.";
+  }
+}
+document.getElementById("form-recovery-email").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const email = document.getElementById("recovery-email-input").value.trim();
+  if (!email) { setText("recovery-email-form-status", "Enter a real email address."); return; }
+  setText("recovery-email-form-status", "Saving…");
+  const { data, error } = await callFunction("set-recovery-email", { email });
+  if (error) {
+    setText("recovery-email-form-status", error.message === "invalid_email" ? "That does not look like a real email address." : error.message === "email_rate_limited" ? "Too many emails right now — try again in a bit." : "Could not change your recovery email. Try again, or try a different email.");
+    return;
+  }
+  setText("recovery-email-form-status", (data && data.message) || "Recovery email saved.");
+  document.getElementById("recovery-email-input").value = "";
+  await refreshRecoveryEmail();
+});
 document.getElementById("btn-allow-notifications").addEventListener("click", allowNotifications);
 document.getElementById("btn-allow-notifications-setup").addEventListener("click", allowNotifications);
 document.getElementById("btn-test-notification").addEventListener("click", testNotification);
@@ -1818,12 +2460,11 @@ document.getElementById("btn-template-dinner").addEventListener("click", () => a
 document.getElementById("btn-template-movie").addEventListener("click", () => applyTemplate("movie"));
 
 // --- Group rename / delete (feature 3, PWA path) ---
-// PWA rename/delete use PostgREST under the Owner policy (groups
-// update/delete Owner only). Unlike the board-proxy rename-group /
-// delete-group actions, the PWA path does NOT write an audit_log row
-// (direct audit insert is not granted to authenticated users) —
-// audit for rename/delete is written when a Muse does it via the
-// proxy. The Owner rule and the soft-delete behaviour are the same.
+// G5: PWA rename/delete go through board-proxy (rename-group /
+// delete-group), exactly like a Muse would — so they write the
+// audit_log rows a direct PostgREST write never could (direct
+// audit insert is not granted to authenticated users). Owner-only,
+// same as before; delete is still a soft delete (deleted_at).
 document.getElementById("form-rename-group").addEventListener("submit", async (e) => {
   e.preventDefault();
   if (!configured) { alert("Configure Supabase first."); return; }
@@ -1832,11 +2473,11 @@ document.getElementById("form-rename-group").addEventListener("submit", async (e
   const name = document.getElementById("rename-group-name").value.trim();
   if (!name || name.length > 80) { setText("rename-group-status", "Group name must be 1 to 80 characters."); return; }
   const handleRaw = document.getElementById("rename-group-handle").value.trim();
-  const update = { name };
-  if (handleRaw) update.handle = handleRaw.toLowerCase();
-  const { error } = await client.from("groups").update(update).eq("id", selectedGroupId);
-  if (error) { setText("rename-group-status", "Could not rename: " + error.message + " (renaming is Owner only, and handles must be unique.)"); return; }
-  setText("rename-group-status", "Group renamed to " + name + ".");
+  const body = { action: "rename-group", group_id: selectedGroupId, name };
+  if (handleRaw) body.handle = handleRaw.toLowerCase();
+  const { error } = await callBoardProxy(body);
+  if (error) { setText("rename-group-status", "Could not rename: " + error.message); return; }
+  setText("rename-group-status", "Group renamed to " + name + ". This is recorded in the audit log.");
   await loadAll();
 });
 document.getElementById("btn-delete-group").addEventListener("click", async (e) => {
@@ -1851,11 +2492,16 @@ document.getElementById("btn-delete-group").addEventListener("click", async (e) 
   }
   deleteGroupArmed = false;
   e.target.textContent = "Delete group";
-  const { error } = await client.from("groups").update({ deleted_at: new Date().toISOString() }).eq("id", selectedGroupId);
+  const { error } = await callBoardProxy({ action: "delete-group", group_id: selectedGroupId });
   if (error) { setText("delete-group-status", "Could not delete: " + error.message + " (deleting is Owner only.)"); return; }
+  const deletedGroupId = selectedGroupId;
   selectedGroupId = null;
   selectedProposalId = null;
-  setText("delete-group-status", "Group deleted. Members no longer have access to it.");
+  groupChosenExplicitly = false;
+  // G3 fix round 3: forget the stored selection for the deleted
+  // group, so a later load never restores it.
+  if (deletedGroupId) forgetSelectedGroup(user.id, deletedGroupId);
+  setText("delete-group-status", "Group deleted. Members no longer have access to it. This is recorded in the audit log.");
   await loadAll();
 });
 
@@ -1872,11 +2518,44 @@ async function boot() {
     return;
   }
   setAuthStatus("Loading…");
-  client.auth.onAuthStateChange((event) => {
-    if (event === "SIGNED_IN") {
+  // G3 fix round 2: restore the screen synchronously from storage,
+  // before any auth call. The session may not have restored yet, and
+  // the old code only tried to restore the screen after getUser()
+  // succeeded — on a slow restore it never ran, so the first paint
+  // was always Catchup. The screen is only a tab, and the last
+  // signed-in user id is stored alongside it, so this never shows
+  // another user's screen as data — only which tab was open.
+  {
+    const lastUser = restoreLastUser();
+    if (lastUser) applyStoredScreen(lastUser);
+  }
+  // G2: a password-reset link lands here with type=recovery in
+  // the hash — show the set-a-new-password form even before the
+  // auth state settles.
+  maybeShowResetForm();
+  client.auth.onAuthStateChange((event, session) => {
+    if (event === "PASSWORD_RECOVERY") {
+      // A password-reset link was followed: show the set-a-new
+      // -password form and keep the recovery session.
+      showResetForm();
+      refreshAuthStatus();
+      return;
+    }
+    if (event === "INITIAL_SESSION" || event === "SIGNED_IN") {
+      // The session is known now. INITIAL_SESSION used to be ignored,
+      // so a load that ran before the session restored never re-ran
+      // and the app sat on the signed-out screen. Cache the user from
+      // the session (no network call) and apply the stored screen if
+      // boot could not yet.
+      if (session && session.user) {
+        cachedSessionUser = session.user;
+        rememberLastUser(session.user.id);
+        applyStoredScreen(session.user.id);
+      }
       refreshAuthStatus();
       scheduleRefresh("signed in");
     } else if (event === "SIGNED_OUT") {
+      clearCachedUser();
       refreshAuthStatus();
       loadAll();
     }
