@@ -28,6 +28,13 @@
 //     whole window and no busy overlap. Partial free cover counts as
 //     unknown, not free: unknown is NEVER treated as free, and never
 //     as a silent confirmation. This is the no-calendar fallback.
+//   - Free/busy answers go stale (§11 V2): an answer is valid for 7
+//     days from when it was given (updated_at); when the group's
+//     free_busy_stale flag is on, a stale row counts as unknown in
+//     both directions — a stale free does not make anyone free, a
+//     stale busy does not make anyone busy — and the response lists
+//     those sharers in `stale` beside `outstanding`. Flag OFF keeps
+//     the old behaviour (any age counts, `stale` is empty).
 //   - Conflicts/outstanding list user ids only, to an ACTIVE member
 //     caller only. No busy reasons, no calendar titles, and the
 //     availability `data` JSONB column is never selected.
@@ -134,7 +141,12 @@ async function checkAvailabilityRead(
       .maybeSingle();
     if (perm) return perm.allowed === true;
   }
-  return true;
+  // G8 built-in default, stated explicitly: every active built-in
+  // role (Owner/Admin/Member/Observer) may read availability.
+  // Only an explicit deny, or a custom role that withholds
+  // availability/read, removes that.
+  return membership.role === "Owner" || membership.role === "Admin" ||
+    membership.role === "Member" || membership.role === "Observer";
 }
 
 async function getSharerIds(
@@ -159,7 +171,24 @@ async function getSharerIds(
   return ids.filter((id) => byUser.get(id) !== false);
 }
 
-type AvailRow = { user_id: string; start_at: string; end_at: string; status: string };
+type AvailRow = { user_id: string; start_at: string; end_at: string; status: string; updated_at?: string };
+
+// Free/busy answers go stale (§11 V2): an answer is valid for 7
+// days from when it was given (updated_at); after that it counts as
+// unknown, never free and never busy. Enforcement is gated on the
+// free_busy_stale flag, exactly like the board-proxy's
+// conflictStatus — flag OFF keeps the old behaviour.
+const AVAILABILITY_VALID_DAYS = 7;
+const AVAILABILITY_VALID_MS = AVAILABILITY_VALID_DAYS * 24 * 60 * 60 * 1000;
+function isFreshAvail(r: AvailRow, nowMs = Date.now()): boolean {
+  const t = Date.parse(r.updated_at ?? "");
+  if (isNaN(t)) return true; // a row with no timestamp predates the rule: do not strand it
+  return t >= nowMs - AVAILABILITY_VALID_MS;
+}
+async function staleEnforced(service: ReturnType<typeof createClient>, groupId: string): Promise<boolean> {
+  const { data } = await service.from("group_feature_flags").select("enabled").eq("group_id", groupId).eq("feature", "free_busy_stale").maybeSingle();
+  return (data as { enabled: boolean } | null)?.enabled === true;
+}
 
 serve(async (req: Request) => {
   if (req.method === "OPTIONS") {
@@ -225,7 +254,9 @@ serve(async (req: Request) => {
       const { data } = await service
         .from("availability")
         // NOTE: `data` JSONB is deliberately never selected here.
-        .select("user_id, start_at, end_at, status")
+        // updated_at is selected: it is the answer's age (Free/busy
+        // answers go stale, §11 V2).
+        .select("user_id, start_at, end_at, status, updated_at")
         .eq("group_id", groupId!)
         .is("deleted_at", null)
         .in("user_id", sharerIds)
@@ -234,7 +265,14 @@ serve(async (req: Request) => {
       rows = (data ?? []) as AvailRow[];
     }
 
-    const conflicts = rows
+    // Free/busy answers go stale (§11 V2): when the flag is on,
+    // only fresh rows decide; a stale row counts as if it did not
+    // exist. `stale` lists the sharers whose only cover for this
+    // window is stale.
+    const enforceStale = await staleEnforced(service, groupId!);
+    const nowMs = Date.now();
+    const liveRows = enforceStale ? rows.filter((r) => isFreshAvail(r, nowMs)) : rows;
+    const conflicts = liveRows
       .filter((r) => r.status === "busy")
       .map((r) => ({
         user_id: r.user_id,
@@ -249,15 +287,25 @@ serve(async (req: Request) => {
 
     let freeCount = 0;
     const outstanding: string[] = [];
+    const stale: string[] = [];
     for (const userId of sharerIds) {
       if (busyUserIds.has(userId)) continue;
-      const userRows = rows.filter((r) => r.user_id === userId);
+      const userRows = liveRows.filter((r) => r.user_id === userId);
       const covered = userRows.some(
         (r) => r.status === "free" &&
           new Date(r.start_at) <= start! && new Date(r.end_at) >= end!,
       );
       if (covered) freeCount += 1;
-      else outstanding.push(userId);
+      else {
+        outstanding.push(userId);
+        if (enforceStale) {
+          const mine = rows.filter((r) => r.user_id === userId);
+          const decides = (r: AvailRow) =>
+            (r.status === "busy" && new Date(r.start_at) < end! && new Date(r.end_at) > start!) ||
+            (r.status === "free" && new Date(r.start_at) <= start! && new Date(r.end_at) >= end!);
+          if (mine.some((r) => !isFreshAvail(r, nowMs) && decides(r)) && !userRows.some(decides)) stale.push(userId);
+        }
+      }
     }
 
     const status = conflicts.length > 0
@@ -277,6 +325,7 @@ serve(async (req: Request) => {
       busy_count: busyUserIds.size,
       conflicts,
       outstanding,
+      stale,
     });
   } catch (e) {
     if (e instanceof Error && e.message === "server_not_configured") {

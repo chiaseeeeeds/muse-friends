@@ -15,9 +15,8 @@
 //     that could leak waitlist contents.
 // The service-role key is used ONLY from Deno.env, server-side; it is
 // never returned, never logged, and never accepted from the caller.
-// NOT DEPLOYED LIVE by the builder of this file — deploy only after
-// review, together with migration 006_waitlist.sql, as part of the
-// landing-page release.
+// G14: 10 sign-ups per hour per IP (unauthenticated write flood).
+// Live since the landing-page release (migration 006).
 
 import { serve } from "https://deno.land/std@0.224.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
@@ -32,6 +31,28 @@ function cors(): Record<string, string> {
 }
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: cors() });
+}
+async function sha256Hex(text: string): Promise<string> {
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+// G14 — rate limit via the check_rate_limit RPC (migration 012).
+// Returns a 429 Response when the bucket is full, else null.
+// Fail-open: an RPC error never blocks the call.
+async function checkRateLimit(db: ReturnType<typeof createClient>, key: string, limit: number, label: string): Promise<Response | null> {
+  const { data, error } = await db.rpc("check_rate_limit", { p_key: key, p_limit: limit });
+  if (error || typeof data !== "number" || data <= limit) return null;
+  const now = new Date();
+  const retryAfter = 3600 - (now.getUTCMinutes() * 60 + now.getUTCSeconds());
+  const mins = Math.max(1, Math.ceil(retryAfter / 60));
+  return json({ error: "rate_limited", detail: `Too many ${label} in the last hour — try again in about ${mins} minute${mins === 1 ? "" : "s"}.`, retry_after_seconds: retryAfter }, 429);
+}
+// G14 — client IP, SHA-256-hashed so no raw IP is ever stored in a
+// counter key. First x-forwarded-for hop is the client behind the
+// Supabase proxy; "unknown" when the header is absent.
+async function clientIpHash(req: Request): Promise<string> {
+  const ip = (req.headers.get("x-forwarded-for") || "").split(",")[0].trim() || "unknown";
+  return await sha256Hex("g14:" + ip);
 }
 
 serve(async (req) => {
@@ -51,6 +72,11 @@ serve(async (req) => {
     const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
     if (!url || !key) return json({ error: "server_not_configured" }, 500);
     const db = createClient(url, key, { auth: { persistSession: false } });
+
+    // G14: per-IP waitlist sign-ups, counted after email validation.
+    const ipHash = await clientIpHash(req);
+    const limited = await checkRateLimit(db, `wl:ip:${ipHash}`, 10, "waitlist sign-ups");
+    if (limited) return limited;
 
     const { error } = await db.from("waitlist").insert({ email, name, note });
     if (error) {

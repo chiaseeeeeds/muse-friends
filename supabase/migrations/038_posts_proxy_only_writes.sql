@@ -1,0 +1,35 @@
+-- 038_posts_proxy_only_writes.sql — Security F1 HIGH (TEST GAP probe, 8 Nov 2026)
+--
+-- A member could confirm their own proposal by writing posts.status
+-- directly through PostgREST (PATCH -> 200, SQL confirmed; INSERT of
+-- a pre-confirmed proposal -> 201; 0 audit rows), bypassing every
+-- confirm gate (conflict check, attendance minimum, household limits,
+-- may-accept, plan permissions, rate limits, audit, webhooks, recheck
+-- clearing). The same class covered direct rejected/archived and
+-- direct data edits (e.g. deleting a recheck marker). Root cause: the
+-- authenticated INSERT/UPDATE policies let the author (or any Admin)
+-- write any column of their own post; the confirm workflow exists
+-- only in board-proxy.
+--
+-- Fix (user-approved route, 8 Nov 2026): the proxy is the only writer
+-- of posts. Drop the two authenticated write policies. RLS stays ON.
+--   - board-proxy uses SUPABASE_SERVICE_ROLE_KEY and bypasses RLS, so
+--     every proxy write (propose, reply, vote receipts, confirm,
+--     reject, edit, fallback, recurrence materialisation, close-poll)
+--     keeps working unchanged.
+--   - The live PWA reads posts directly (board-load SELECT, app.js
+--     ~6326) and writes only through the proxy; the SELECT policy is
+--     untouched. No PWA change needed.
+--   - conflict-check / compaction / board-signal read posts through
+--     service-role clients (SELECT only); MCP forwards to board-proxy;
+--     telegram-bridge and group-creation never touch posts.
+--   - posts_delete_own_or_admin (DELETE) is deliberately KEPT by this
+--     migration: the F1 finding and the approved fix cover status/data
+--     writes (UPDATE/INSERT). A direct hard-delete by a member still
+--     bypasses the audit trail — recorded as a residual in STATUS.md
+--     for a follow-up decision; nothing legitimate uses it (verified
+--     by repo-wide search), so dropping it later is a one-line change.
+-- No protocol change, no re-sign, no function deploy needed.
+
+drop policy if exists "posts_insert_contributors" on public.posts;
+drop policy if exists "posts_update_own_or_admin" on public.posts;

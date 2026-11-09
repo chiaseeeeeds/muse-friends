@@ -44,7 +44,12 @@
 //      migration defaults (share_free_busy true, others false), so
 //      scope checks are deterministic from creation.
 //   4. audit_log row (action "group_created", actor caller).
-// Rollback: if step 2, 3, or 4 fails after step 1, the groups row is
+//   5. group_feature_flags rows: the current feature set ON (Feature
+//      flags, V2) — a new group was not an "old group" when any of
+//      these features shipped, so it starts with them enabled. A
+//      feature that ships later has no row for the group and stays
+//      OFF until the group opts in.
+// Rollback: if step 2, 3, 4, or 5 fails after step 1, the groups row is
 // removed again and a 500 is returned. This is NOT a database
 // transaction across REST calls — a crash between steps could still
 // leave a group without an Owner member; the live deploy must
@@ -189,6 +194,78 @@ serve(async (req: Request) => {
     if (auditError) {
       await rollback();
       return json({ error: "audit_write_failed" }, 500);
+    }
+
+    // Feature flags (V2): seed the current feature set ON.
+    // Private limits (V2, 7 Nov 2026): the seed list gains
+    // `private_limits`, so a PWA-created group starts with all 16 ON.
+    // Free is not the same as willing (§11 V2, 7 Nov 2026): the seed
+    // list gains `free_vs_willing`, so a PWA-created group starts
+    // with all 17 ON. Existing groups stay ship-disabled (no row).
+    // Permission per request (§11 V2, 7 Nov 2026): the seed list
+    // gains `permission_per_request`, so a PWA-created group starts
+    // with all 18 ON. Existing groups stay ship-disabled (no row).
+    // "I can come if…" plans (§11 V2, 7 Nov 2026): the seed list
+    // gains `conditional_yes`, so a PWA-created group starts with
+    // all 19 ON. Existing groups stay ship-disabled (no row).
+    // Short holds while deciding (§11 V2, 7 Nov 2026): the seed list
+    // gains `short_holds`, so a PWA-created group starts with
+    // all 20 ON. Existing groups stay ship-disabled (no row).
+    // Free/busy answers go stale (§11 V2, 7 Nov 2026): the seed list
+    // gains `free_busy_stale`, so a PWA-created group starts with
+    // all 21 ON. Existing groups stay ship-disabled (no row).
+    // Plans that change get re-checked (§11 V2, 7 Nov 2026): the
+    // seed list gains `plans_rechecked`, so a PWA-created group
+    // starts with all 22 ON. Existing groups stay ship-disabled
+    // (no row).
+    // Telegram bot bridge (§8, V2, 7 Nov 2026): the seed list
+    // gains `telegram_bridge`, so a PWA-created group starts with
+    // all 23 ON. Existing groups stay ship-disabled (no row).
+    // Agree a backup plan in advance (§11 V2, 8 Nov 2026): the
+    // seed list gains `backup_plan`, so a PWA-created group
+    // starts with all 24 ON. Existing groups stay ship-disabled
+    // (no row).
+    // When talks stall, suggest a way forward (§11 V2, 8 Nov
+    // 2026): the seed list gains `talks_stalled`, so a
+    // PWA-created group starts with all 25 ON. Existing groups
+    // stay ship-disabled (no row).
+    // Short-notice openings (V3, 8 Nov 2026): the seed list
+    // gains `short_notice`, so a PWA-created group starts with
+    // all 26 ON. Existing groups stay ship-disabled (no row).
+    // Shared interests, kept private until they match (V3, 8 Nov
+    // 2026): the seed list gains `shared_interests`, so a
+    // PWA-created group starts with all 27 ON. Existing groups
+    // stay ship-disabled (no row).
+    // Telegram reactive auto-reply (V3, 8 Nov 2026): the seed
+    // list gains `telegram_autoreply`, so a PWA-created group
+    // starts with all 28 ON. Existing groups stay
+    // ship-disabled (no row).
+    // Share the effort fairly (V3, 8 Nov 2026): the seed
+    // list gains `fair_effort`, so a PWA-created group
+    // starts with all 29 ON. Existing groups stay
+    // ship-disabled (no row).
+    // Someone has to stay home (V3, 8 Nov 2026): the seed
+    // list gains `household_limits`, so a PWA-created group
+    // starts with all 30 ON. Existing groups stay
+    // ship-disabled (no row).
+    // Linked swaps (V3, 8 Nov 2026): the seed
+    // list gains `linked_swaps`, so a PWA-created group
+    // starts with all 31 ON. Existing groups stay
+    // ship-disabled (no row).
+    // Handovers with a named backup (V3, 9 Nov 2026): the seed
+    // list gains `handovers`, so a PWA-created group
+    // starts with all 32 ON. Existing groups stay
+    // ship-disabled (no row).
+    // Help matching (V3, 9 Nov 2026): the seed
+    // list gains `help_matching`, so a PWA-created group
+    // starts with all 33 ON. Existing groups stay
+    // ship-disabled (no row).
+    const { error: flagsError } = await service
+      .from("group_feature_flags")
+      .insert(["polls", "rsvp", "threads", "structured_pings", "search", "recurring", "smart_slots", "digest", "shared_lists", "tasks", "expenses", "trip_itineraries", "reminders", "memories", "webhooks", "private_limits", "free_vs_willing", "permission_per_request", "conditional_yes", "short_holds", "free_busy_stale", "plans_rechecked", "telegram_bridge", "backup_plan", "talks_stalled", "short_notice", "shared_interests", "telegram_autoreply", "fair_effort", "household_limits", "linked_swaps", "handovers", "help_matching"].map((f) => ({ group_id: group.id, feature: f, enabled: true, updated_by: callerId })));
+    if (flagsError) {
+      await rollback();
+      return json({ error: "flags_seed_failed" }, 500);
     }
 
     return json(

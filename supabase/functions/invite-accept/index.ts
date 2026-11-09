@@ -29,7 +29,14 @@
 //     not reactivate a removed member. A pending membership IS
 //     activated (see below), because pending is the
 //     Admin-created "invited, not yet joined" state.
+//   403 invite_blocked — the caller has a blocked friendship with
+//     an active member of this group (G13). Blocking is per-user:
+//     a blocked user cannot re-join via a fresh invite without an
+//     admin override (member-unblock, then re-add). The invite is
+//     not consumed by this refusal.
 //   401 unauthenticated — no valid caller JWT.
+//   429 rate_limited — too many invite attempts from this address
+//     (G14: 20/hour per IP, counted after token shape validation).
 //   500 on server failures.
 //
 // Side effects, in order, via the service-role client:
@@ -105,6 +112,24 @@ async function sha256Hex(text: string): Promise<string> {
     .map((b) => b.toString(16).padStart(2, "0"))
     .join("");
 }
+// G14 — rate limit via the check_rate_limit RPC (migration 012).
+// Returns a 429 Response when the bucket is full, else null.
+// Fail-open: an RPC error never blocks the call.
+async function checkRateLimit(db: ReturnType<typeof createClient>, key: string, limit: number, label: string): Promise<Response | null> {
+  const { data, error } = await db.rpc("check_rate_limit", { p_key: key, p_limit: limit });
+  if (error || typeof data !== "number" || data <= limit) return null;
+  const now = new Date();
+  const retryAfter = 3600 - (now.getUTCMinutes() * 60 + now.getUTCSeconds());
+  const mins = Math.max(1, Math.ceil(retryAfter / 60));
+  return json({ error: "rate_limited", detail: `Too many ${label} in the last hour — try again in about ${mins} minute${mins === 1 ? "" : "s"}.`, retry_after_seconds: retryAfter }, 429);
+}
+// G14 — client IP, SHA-256-hashed so no raw IP is ever stored in a
+// counter key. First x-forwarded-for hop is the client behind the
+// Supabase proxy; "unknown" when the header is absent.
+async function clientIpHash(req: Request): Promise<string> {
+  const ip = (req.headers.get("x-forwarded-for") || "").split(",")[0].trim() || "unknown";
+  return await sha256Hex("g14:" + ip);
+}
 
 serve(async (req: Request) => {
   if (req.method === "OPTIONS") {
@@ -124,6 +149,11 @@ serve(async (req: Request) => {
     const callerId = await getCallerId(req, service);
     if (!callerId) return json({ error: "unauthenticated" }, 401);
 
+    // G14: per-IP invite attempts, counted after token shape validation.
+    const ipHash = await clientIpHash(req);
+    const limited = await checkRateLimit(service, `ia:ip:${ipHash}`, 20, "invite attempts");
+    if (limited) return limited;
+
     const tokenHash = await sha256Hex(token);
     const { data: invite, error: inviteError } = await service
       .from("group_invites")
@@ -131,16 +161,15 @@ serve(async (req: Request) => {
       .eq("token_hash", tokenHash)
       .maybeSingle();
     if (inviteError || !invite) return json({ error: "invalid_token" }, 400);
-    if (invite.expires_at && new Date(invite.expires_at).getTime() < Date.now()) {
-      return json({ error: "invite_expired" }, 410);
-    }
-    if (typeof invite.max_uses === "number" && invite.uses >= invite.max_uses) {
-      return json({ error: "invite_exhausted" }, 410);
-    }
 
-    // Existing membership: already active is idempotent success
-    // without consuming the invite; pending is activated; any
-    // other status is refused (Owner/Admin re-adds, not an invite).
+    // Existing membership is checked BEFORE expiry / uses, so
+    // re-presenting an invite is idempotent for someone already in:
+    // an active member always gets already_member, even when the
+    // single-use invite that let them in is now exhausted (the old
+    // order returned 410 invite_exhausted for that case, which
+    // contradicted this function's documented contract). Pending is
+    // activated below; any other status is refused (Owner/Admin
+    // re-adds, not an invite).
     const { data: existing } = await service
       .from("group_members")
       .select("status")
@@ -152,6 +181,49 @@ serve(async (req: Request) => {
     }
     if (existing && existing.status !== "pending") {
       return json({ error: "invite_not_applicable" }, 403);
+    }
+
+    // G13 — a caller blocked by any active member of the group
+    // cannot join via invite (design.md §7/§8: blocking is
+    // per-user, and a blocked user cannot re-join via a fresh
+    // invite without an admin override — member-unblock, or
+    // member-readd after unblocking). Friendships record no
+    // blocked_by column, so the check is symmetric, matching the
+    // V1 friend-block rule: any blocked friendship between the
+    // caller and an active member of the group counts. The invite
+    // is NOT consumed on this refusal (uses increments only after
+    // a membership is created below).
+    const { data: members } = await service
+      .from("group_members")
+      .select("user_id")
+      .eq("group_id", invite.group_id)
+      .eq("status", "active");
+    const memberIds = (members ?? []).map((m: { user_id: string }) => m.user_id);
+    if (memberIds.length > 0) {
+      const { data: b1 } = await service
+        .from("friendships")
+        .select("id")
+        .eq("status", "blocked")
+        .eq("requester_id", callerId)
+        .in("addressee_id", memberIds)
+        .maybeSingle();
+      const { data: b2 } = await service
+        .from("friendships")
+        .select("id")
+        .eq("status", "blocked")
+        .eq("addressee_id", callerId)
+        .in("requester_id", memberIds)
+        .maybeSingle();
+      if (b1 || b2) {
+        return json({ error: "invite_blocked", detail: "you are blocked by a member of this group — ask a group Owner or Admin to re-add you" }, 403);
+      }
+    }
+
+    if (invite.expires_at && new Date(invite.expires_at).getTime() < Date.now()) {
+      return json({ error: "invite_expired" }, 410);
+    }
+    if (typeof invite.max_uses === "number" && invite.uses >= invite.max_uses) {
+      return json({ error: "invite_exhausted" }, 410);
     }
 
     let memberError: unknown = null;

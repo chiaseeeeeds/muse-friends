@@ -22,8 +22,11 @@
 // users — heavy failed-login abuse could trip GoTrue's per-IP limit
 // for this path. The PWA falls back to direct synthetic-email
 // sign-in if this function itself errors (network/5xx), so existing
-// synthetic accounts keep working even if the function is down. A
-// per-username throttle inside this function is a G14 follow-up.
+// synthetic accounts keep working even if the function is down. G14:
+// a per-username throttle, 20 attempts/hour, counted after shape
+// validation and before the profile lookup. A 429 from this function
+// is a hard failure in the PWA (no synthetic fallback), or the
+// throttle would be bypassed for synthetic accounts.
 // Service-role key ONLY from Deno.env, server-side. The anon key is
 // used for the sign-in call itself, exactly as the PWA would.
 
@@ -53,6 +56,17 @@ function clients() {
     pub: createClient(url, anonKey, opts),
   };
 }
+// G14 — rate limit via the check_rate_limit RPC (migration 012).
+// Returns a 429 Response when the bucket is full, else null.
+// Fail-open: an RPC error never blocks the call.
+async function checkRateLimit(db: ReturnType<typeof createClient>, key: string, limit: number, label: string): Promise<Response | null> {
+  const { data, error } = await db.rpc("check_rate_limit", { p_key: key, p_limit: limit });
+  if (error || typeof data !== "number" || data <= limit) return null;
+  const now = new Date();
+  const retryAfter = 3600 - (now.getUTCMinutes() * 60 + now.getUTCSeconds());
+  const mins = Math.max(1, Math.ceil(retryAfter / 60));
+  return json({ error: "rate_limited", detail: `Too many ${label} in the last hour — try again in about ${mins} minute${mins === 1 ? "" : "s"}.`, retry_after_seconds: retryAfter }, 429);
+}
 
 serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: cors() });
@@ -65,6 +79,9 @@ serve(async (req: Request) => {
       return json({ error: "invalid_login" }, 400);
     }
     const { admin, pub } = clients();
+    // G14: per-username sign-in attempts, counted after shape validation.
+    const limited = await checkRateLimit(admin, `si:user:${username}`, 20, "sign-in attempts");
+    if (limited) return limited;
     // Resolve username -> user id via profiles (display_name is the
     // username). There is no unique index on display_name, so an
     // ambiguous match is treated as a failed login, not resolved.

@@ -1,0 +1,21 @@
+# Hardening headers for the Muse Friends Pages site (security audit LOW #6,
+# 8 Nov 2026). Served by Cloudflare Pages from this file; the publish
+# directory is web/, so this file must stay at web/_headers.
+#
+# HSTS: one year, includeSubDomains. No preload (not submitted).
+# CSP: as strict as the app allows. The app's only inline scripts are
+# first-party theme/service-worker bootstrap (app/index.html, index.html)
+# and two style="display:none" attributes, so script-src and style-src
+# keep 'unsafe-inline'; the app renders user content with textContent
+# only (no innerHTML in app.js), which bounds that residual. External
+# script host is jsDelivr only (Supabase JS); network calls go to the
+# Supabase project host only. No framing, no plugins.
+# X-Frame-Options DENY backs the CSP frame-ancestors 'none' for older
+# browsers. nosniff + referrer-policy re-state Cloudflare's defaults so
+# they survive if defaults are ever overridden.
+/*
+  Strict-Transport-Security: max-age=31536000; includeSubDomains
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://msvrajghdjwzrorhqnfb.supabase.co; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; worker-src 'self'; manifest-src 'self'; object-src 'none'
+  X-Frame-Options: DENY
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin

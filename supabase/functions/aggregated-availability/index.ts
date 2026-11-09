@@ -25,6 +25,11 @@
 //     not free, and is never counted as free.
 //   - A slot is free for a member only if a free row covers the WHOLE
 //     slot AND no busy row overlaps the slot. Busy wins over free.
+//   - Free/busy answers go stale (§11 V2): an answer is valid for 7
+//     days from when it was given (updated_at); when the group's
+//     free_busy_stale flag is on, a stale row counts as unknown in
+//     both directions, so it never contributes to a slot's
+//     free_count. Flag OFF keeps the old behaviour.
 //   - Availability rows are read with the service-role client, but the
 //     response never includes a row: only status+times are used in
 //     code, and the `data` JSONB column is never selected.
@@ -132,7 +137,12 @@ async function checkAvailabilityRead(
       .maybeSingle();
     if (perm) return perm.allowed === true;
   }
-  return true;
+  // G8 built-in default, stated explicitly: every active built-in
+  // role (Owner/Admin/Member/Observer) may read availability.
+  // Only an explicit deny, or a custom role that withholds
+  // availability/read, removes that.
+  return membership.role === "Owner" || membership.role === "Admin" ||
+    membership.role === "Member" || membership.role === "Observer";
 }
 
 async function getSharerIds(
@@ -158,7 +168,24 @@ async function getSharerIds(
   return ids.filter((id) => byUser.get(id) !== false);
 }
 
-type AvailRow = { user_id: string; start_at: string; end_at: string; status: string };
+type AvailRow = { user_id: string; start_at: string; end_at: string; status: string; updated_at?: string };
+
+// Free/busy answers go stale (§11 V2): an answer is valid for 7
+// days from when it was given (updated_at); after that it counts as
+// unknown, never free and never busy. Enforcement is gated on the
+// free_busy_stale flag, exactly like the board-proxy's
+// aggregated-availability action — flag OFF keeps the old behaviour.
+const AVAILABILITY_VALID_DAYS = 7;
+const AVAILABILITY_VALID_MS = AVAILABILITY_VALID_DAYS * 24 * 60 * 60 * 1000;
+function isFreshAvail(r: AvailRow, nowMs = Date.now()): boolean {
+  const t = Date.parse(r.updated_at ?? "");
+  if (isNaN(t)) return true;
+  return t >= nowMs - AVAILABILITY_VALID_MS;
+}
+async function staleEnforced(service: ReturnType<typeof createClient>, groupId: string): Promise<boolean> {
+  const { data } = await service.from("group_feature_flags").select("enabled").eq("group_id", groupId).eq("feature", "free_busy_stale").maybeSingle();
+  return (data as { enabled: boolean } | null)?.enabled === true;
+}
 
 async function getAvailabilityRows(
   service: ReturnType<typeof createClient>,
@@ -171,7 +198,9 @@ async function getAvailabilityRows(
   const { data, error } = await service
     .from("availability")
     // NOTE: `data` JSONB is deliberately never selected here.
-    .select("user_id, start_at, end_at, status")
+    // updated_at is selected: it is the answer's age (Free/busy
+    // answers go stale, §11 V2).
+    .select("user_id, start_at, end_at, status, updated_at")
     .eq("group_id", groupId)
     .is("deleted_at", null)
     .in("user_id", sharerIds)
@@ -222,8 +251,11 @@ serve(async (req: Request) => {
     const rows = await getAvailabilityRows(
       service, groupId, sharerIds, start.toISOString(), end.toISOString(),
     );
+    // Free/busy answers go stale (§11 V2): when the flag is on,
+    // stale rows do not count toward any slot's free_count.
+    const liveRows = (await staleEnforced(service, groupId)) ? rows.filter((r) => isFreshAvail(r)) : rows;
     const byUser = new Map<string, AvailRow[]>();
-    for (const r of rows) {
+    for (const r of liveRows) {
       if (!byUser.has(r.user_id)) byUser.set(r.user_id, []);
       byUser.get(r.user_id)!.push(r);
     }

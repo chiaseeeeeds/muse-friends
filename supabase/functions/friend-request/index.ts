@@ -41,6 +41,19 @@ function service() {
   if (!url || !key) throw new Error("server_not_configured");
   return createClient(url, key, { auth: { autoRefreshToken: false, persistSession: false } });
 }
+// G14 — rate limit via the check_rate_limit RPC (migration 012).
+// Returns a 429 Response when the bucket is full, else null.
+// Fail-open: an RPC error never blocks the call. The key matches the
+// board-proxy friend bucket, so the two paths to a friend request
+// share one budget.
+async function checkRateLimit(db: ReturnType<typeof createClient>, key: string, limit: number, label: string): Promise<Response | null> {
+  const { data, error } = await db.rpc("check_rate_limit", { p_key: key, p_limit: limit });
+  if (error || typeof data !== "number" || data <= limit) return null;
+  const now = new Date();
+  const retryAfter = 3600 - (now.getUTCMinutes() * 60 + now.getUTCSeconds());
+  const mins = Math.max(1, Math.ceil(retryAfter / 60));
+  return json({ error: "rate_limited", detail: `Too many ${label} in the last hour — try again in about ${mins} minute${mins === 1 ? "" : "s"}.`, retry_after_seconds: retryAfter }, 429);
+}
 
 serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: cors() });
@@ -66,6 +79,10 @@ serve(async (req: Request) => {
       if (existing.status === "pending") return json({ error: "already_pending" }, 409);
       return json({ error: "blocked" }, 403);
     }
+    // G14: friend bucket, 10/hour per user — same key as the
+    // board-proxy friend-request action, so the two paths share it.
+    const limited = await checkRateLimit(db, `bp:friend:u:${caller}`, 10, "friend requests");
+    if (limited) return limited;
     const { data, error } = await db.from("friendships").insert({ requester_id: caller, addressee_id: profile.id, status: "pending" }).select("id,requester_id,addressee_id,status").single();
     if (error || !data) return json({ error: "request_failed" }, 500);
     return json({ friendship: data, username: profile.display_name }, 201);

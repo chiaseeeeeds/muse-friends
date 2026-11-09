@@ -54,9 +54,11 @@
 // This function does NOT return a session: the PWA signs in
 // afterwards with signInWithPassword, which works even when public
 // signups are disabled (only the signUp endpoint is blocked).
-// Rate limiting: none in-function. Codes have 256 bits of entropy,
-// so guessing is not a practical route; if abuse is ever observed,
-// add a per-IP throttle in front of this function.
+// Rate limiting (G14): 10 sign-up attempts per hour per IP, counted
+// after shape validation and before the invite lookup, so a flood of
+// bad codes still counts. Codes have 256 bits of entropy, so guessing
+// is not a practical route; the per-IP cap bounds a mass-account
+// flood and a code-probing flood. A refusal is 429 rate_limited.
 // The service-role key is used ONLY from Deno.env, server-side.
 
 import { serve } from "https://deno.land/std@0.224.0/http/server.ts";
@@ -84,6 +86,24 @@ function service() {
   if (!url || !key) throw new Error("server_not_configured");
   return createClient(url, key, { auth: { autoRefreshToken: false, persistSession: false } });
 }
+// G14 — rate limit via the check_rate_limit RPC (migration 012).
+// Returns a 429 Response when the bucket is full, else null.
+// Fail-open: an RPC error never blocks the call.
+async function checkRateLimit(db: ReturnType<typeof createClient>, key: string, limit: number, label: string): Promise<Response | null> {
+  const { data, error } = await db.rpc("check_rate_limit", { p_key: key, p_limit: limit });
+  if (error || typeof data !== "number" || data <= limit) return null;
+  const now = new Date();
+  const retryAfter = 3600 - (now.getUTCMinutes() * 60 + now.getUTCSeconds());
+  const mins = Math.max(1, Math.ceil(retryAfter / 60));
+  return json({ error: "rate_limited", detail: `Too many ${label} in the last hour — try again in about ${mins} minute${mins === 1 ? "" : "s"}.`, retry_after_seconds: retryAfter }, 429);
+}
+// G14 — client IP, SHA-256-hashed so no raw IP is ever stored in a
+// counter key. First x-forwarded-for hop is the client behind the
+// Supabase proxy; "unknown" when the header is absent.
+async function clientIpHash(req: Request): Promise<string> {
+  const ip = (req.headers.get("x-forwarded-for") || "").split(",")[0].trim() || "unknown";
+  return await sha256Hex("g14:" + ip);
+}
 
 serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: cors() });
@@ -108,6 +128,10 @@ serve(async (req: Request) => {
     }
 
     const db = service();
+    // G14: per-IP sign-up attempts, counted after shape validation.
+    const ipHash = await clientIpHash(req);
+    const limited = await checkRateLimit(db, `su:ip:${ipHash}`, 10, "sign-up attempts");
+    if (limited) return limited;
     // Platform codes are 5 characters (unambiguous alphabet, see PWA
     // generator) and are case-insensitive for typing: try the code as
     // given and uppercased. Long group-invite tokens are hex and are
