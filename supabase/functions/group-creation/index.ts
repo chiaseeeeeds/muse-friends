@@ -260,9 +260,37 @@ serve(async (req: Request) => {
     // list gains `help_matching`, so a PWA-created group
     // starts with all 33 ON. Existing groups stay
     // ship-disabled (no row).
+    // Shared errands (V3, 9 Nov 2026): the seed
+    // list gains `shared_errands`, so a PWA-created group
+    // starts with all 34 ON. Existing groups stay
+    // ship-disabled (no row).
+    // Carpooling (V3, 9 Nov 2026): the seed
+    // list gains `carpooling`, so a PWA-created group
+    // starts with all 35 ON. Existing groups stay
+    // ship-disabled (no row).
+    // Borrowing and lending (V3, 9 Nov 2026): the seed
+    // list gains `borrowing`, so a PWA-created group
+    // starts with all 36 ON. Existing groups stay
+    // ship-disabled (no row).
+    // Shared things, booked fairly (V3, 9 Nov 2026):
+    // the seed list gains `shared_things`, so a
+    // PWA-created group starts with all 37 ON. Existing
+    // groups stay ship-disabled (no row).
+    // Group orders (V3, 9 Nov 2026): the seed list
+    // gains `group_orders`, so a PWA-created group
+    // starts with all 38 ON. Existing groups stay
+    // ship-disabled (no row).
+    // Gifts and surprises (V3, 9 Nov 2026): the
+    // seed list gains `gifts`, so a PWA-created
+    // group starts with all 39 ON. Existing groups
+    // stay ship-disabled (no row).
+    // Mutual introductions (V3, 10 Nov 2026): the
+    // seed list gains `introductions`, so a
+    // PWA-created group starts with all 40 ON.
+    // Existing groups stay ship-disabled (no row).
     const { error: flagsError } = await service
       .from("group_feature_flags")
-      .insert(["polls", "rsvp", "threads", "structured_pings", "search", "recurring", "smart_slots", "digest", "shared_lists", "tasks", "expenses", "trip_itineraries", "reminders", "memories", "webhooks", "private_limits", "free_vs_willing", "permission_per_request", "conditional_yes", "short_holds", "free_busy_stale", "plans_rechecked", "telegram_bridge", "backup_plan", "talks_stalled", "short_notice", "shared_interests", "telegram_autoreply", "fair_effort", "household_limits", "linked_swaps", "handovers", "help_matching"].map((f) => ({ group_id: group.id, feature: f, enabled: true, updated_by: callerId })));
+      .insert(["polls", "rsvp", "threads", "structured_pings", "search", "recurring", "smart_slots", "digest", "shared_lists", "tasks", "expenses", "trip_itineraries", "reminders", "memories", "webhooks", "private_limits", "free_vs_willing", "permission_per_request", "conditional_yes", "short_holds", "free_busy_stale", "plans_rechecked", "telegram_bridge", "backup_plan", "talks_stalled", "short_notice", "shared_interests", "telegram_autoreply", "fair_effort", "household_limits", "linked_swaps", "handovers", "help_matching", "shared_errands", "carpooling", "borrowing", "shared_things", "group_orders", "gifts", "introductions"].map((f) => ({ group_id: group.id, feature: f, enabled: true, updated_by: callerId })));
     if (flagsError) {
       await rollback();
       return json({ error: "flags_seed_failed" }, 500);

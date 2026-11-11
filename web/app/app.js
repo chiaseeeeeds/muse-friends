@@ -2820,6 +2820,13 @@ const FEATURE_FLAG_DESCRIPTIONS = {
   linked_swaps: "Linked swaps — swap two duties between their holders, only when both sides accept, so a half-agreed swap never changes who does what.",
   handovers: "Handovers — name a backup for each duty, so a duty moves only after its backup accepts, and see clearly when a duty has no cover.",
   help_matching: "Help matching — find a friend who already offered the help you need (a lift, a meal delivery, a pet visit), and only ever introduce people once the offerer says yes.",
+  shared_errands: "Shared errands — match errands at the same store and arrange pickups or deliveries, with spending limits and acceptable substitutes.",
+  carpooling: "Carpooling — match drivers and passengers, then agree seats, pickup points, detours, and arrival times.",
+  borrowing: "Borrowing and lending — match requests with items people have offered, agree collection and return, and sort out competing requests fairly.",
+  shared_things: "Shared things, booked fairly — coordinate access to a shared car, room, piece of equipment, or other limited thing alongside people's availability.",
+  group_orders: "Group orders — let one person collect an order for the group, for a takeaway or a bulk purchase, and settle the costs through expenses.",
+  gifts: "Gifts and surprises — organise a gift or surprise for someone in the group without them finding out, and settle the costs through expenses.",
+  introductions: "Mutual introductions — propose introducing two members to each other; the introduction happens only after both of them agree.",
   telegram_autoreply: "Telegram auto-reply — when someone @mentions the bot, replies to it, or says “muse” in the linked Telegram group, the group Owner’s Muse answers in the group. Replies arrive on the Muse’s next wake, not instantly.",
 };
 let loadedFlags = null;
@@ -5527,6 +5534,13 @@ async function loadSwaps(seq) {
 }
 let lastHandoversData = null, lastHandoversError = null, lastHandoversRole = null, lastHandoversUserId = null;
 let lastHelpMatchingData = null, lastHelpMatchingError = null, lastHelpMatchingRole = null, lastHelpMatchingUserId = null;
+let lastSharedErrandsData = null, lastSharedErrandsError = null, lastSharedErrandsRole = null, lastSharedErrandsUserId = null;
+let lastCarpoolingData = null, lastCarpoolingError = null, lastCarpoolingRole = null, lastCarpoolingUserId = null;
+let lastBorrowingItemsData = null, lastBorrowingRequestsData = null, lastBorrowingItemsError = null, lastBorrowingRequestsError = null, lastBorrowingRole = null, lastBorrowingUserId = null;
+let lastSharedThingsData = null, lastSharedThingBookingsData = null, lastSharedThingsError = null, lastSharedThingBookingsError = null, lastSharedThingsRole = null, lastSharedThingsUserId = null;
+let lastGroupOrdersData = null, lastGroupOrdersError = null, lastGroupOrdersRole = null, lastGroupOrdersUserId = null;
+let lastGiftsData = null, lastGiftsError = null, lastGiftsRole = null, lastGiftsUserId = null;
+let lastIntroductionsData = null, lastIntroductionsError = null, lastIntroductionsRole = null, lastIntroductionsUserId = null;
 function handoverText(h) {
   const it = h.item || {};
   const base = "“" + (it.title || "(untitled)") + "” — " + (it.holder_name || it.holder_id || "?") + " to " + (it.backup_name || it.backup_id || "?");
@@ -5966,6 +5980,1820 @@ async function loadHelpMatching(seq) {
   lastHelpMatchingRole = myRole;
   lastHelpMatchingUserId = user.id;
   renderHelpMatching(offersData, requestsData, offersError, requestsError, myRole, user.id);
+}
+// --- Shared errands (V3): match errands at the same store and
+// arrange pickups or deliveries. An errand is the owner's own
+// list entry — what is needed, where it is bought, the most the
+// runner may spend, and what is acceptable instead — standing
+// until removed or fulfilled. Matching is normalised exact text
+// only, on the STORE label ("FairPrice Clementi" == "fairprice
+// clementi", "FairPrice" != "FairPrice Clementi" != "NTUC") —
+// never on availability, willingness, or anything inferred, and
+// never on location: the platform has NO location data, so the
+// PWA says so plainly. Privacy is the shared-interests /
+// help-matching shape, adapted because a runner must see WHAT to
+// buy: before the owner accepts, the runner sees the errand text
+// but never the owner's name; the owner sees the runner's name +
+// their own covered errand; after the owner accepts, both sides
+// see each other's name — that IS the arrangement. Any active
+// member (Observer included) can list errands and accept a run
+// covering their own errand; only writers can propose runs — the
+// server enforces it. The flag-off line and hidden form follow
+// the fair-effort/household lesson. Reads ONLY the shapes the
+// server returns: list-errands {errands, matching_errands,
+// fulfilled_errands} and list-runs {my_runs, runs_covering_me}.
+function renderSharedErrands(errandsData, runsData, errandsError, runsError, myRole, myUserId) {
+  const FEATURE_OFF_TEXT = "That feature is off for this group — enable it in Settings.";
+  const featureOff = !!(loadedFlags && loadedFlags.shared_errands === false);
+  const addForm = document.getElementById("form-add-errand");
+  if (addForm) addForm.style.display = featureOff ? "none" : "";
+  const addStatus = document.getElementById("errand-status");
+  if (addStatus) {
+    if (featureOff) addStatus.textContent = FEATURE_OFF_TEXT;
+    else if (addStatus.textContent === FEATURE_OFF_TEXT) addStatus.textContent = "";
+  }
+  const errands = (errandsData && errandsData.errands) || [];
+  const matching = (errandsData && errandsData.matching_errands) || [];
+  const fulfilled = (errandsData && errandsData.fulfilled_errands) || [];
+  const myRuns = (runsData && runsData.my_runs) || [];
+  const covering = (runsData && runsData.runs_covering_me) || [];
+  const fmtLimit = (cents) => "$" + (cents / 100).toFixed(2);
+  const errandText = (e) => {
+    let text = "\u201c" + e.item + "\u201d — " + e.store + " — at most " + fmtLimit(e.spending_limit_cents);
+    if (e.substitutes) text += " (or " + e.substitutes + ")";
+    return text;
+  };
+  // My errands.
+  const errandsUl = document.getElementById("list-errands");
+  if (errandsUl) {
+    errandsUl.replaceChildren();
+    if (featureOff) {
+      const li = document.createElement("li");
+      li.textContent = FEATURE_OFF_TEXT;
+      errandsUl.appendChild(li);
+    } else if (errandsError) {
+      const li = document.createElement("li");
+      li.textContent = "Could not load errands: " + (errandsError.message || "unknown error");
+      errandsUl.appendChild(li);
+    } else if (errands.length === 0) {
+      const li = document.createElement("li");
+      li.textContent = "No errands yet — add one above.";
+      errandsUl.appendChild(li);
+    } else {
+      for (const e of errands) {
+        const li = document.createElement("li");
+        let text = errandText(e);
+        text += " — " + e.matching_count + (e.matching_count === 1 ? " matching errand" : " matching errands");
+        li.textContent = text;
+        const removeBtn = document.createElement("button");
+        removeBtn.type = "button"; removeBtn.textContent = "Remove";
+        removeBtn.addEventListener("click", async () => {
+          setText("errand-status", "Removing…");
+          await withBusy(removeBtn, "Removing…", async () => {
+            const { error } = await callBoardProxy({ action: "remove-errand", errand_id: e.id });
+            setText("errand-status", error ? "Could not remove errand: " + error.message : "Errand removed.");
+            if (!error) { await loadSharedErrands(); await loadAll(); }
+          });
+        });
+        li.appendChild(removeBtn);
+        errandsUl.appendChild(li);
+      }
+    }
+  }
+  // Errands at the same store — other members' live errands at
+  // stores where I have a live errand. No owner names here: the
+  // runner sees WHAT to buy, never WHO asked, until the owner
+  // accepts the run.
+  const matchUl = document.getElementById("list-errands-matching");
+  if (matchUl) {
+    matchUl.replaceChildren();
+    if (featureOff) {
+      const li = document.createElement("li");
+      li.textContent = FEATURE_OFF_TEXT;
+      matchUl.appendChild(li);
+    } else if (errandsError) {
+      const li = document.createElement("li");
+      li.textContent = "Could not load errands: " + (errandsError.message || "unknown error");
+      matchUl.appendChild(li);
+    } else if (matching.length === 0) {
+      const li = document.createElement("li");
+      li.textContent = "No errands at the same store yet.";
+      matchUl.appendChild(li);
+    } else {
+      for (const m of matching) {
+        const li = document.createElement("li");
+        li.textContent = errandText(m);
+        const runBtn = document.createElement("button");
+        runBtn.type = "button"; runBtn.textContent = "Propose a run";
+        runBtn.addEventListener("click", async () => {
+          setText("errand-list-status", "Proposing run…");
+          await withBusy(runBtn, "Proposing…", async () => {
+            const { error } = await callBoardProxy({ action: "propose-run", group_id: selectedGroupId, store: m.store, errand_ids: [m.errand_id] });
+            setText("errand-list-status", error ? "Could not propose a run: " + error.message : "Run proposed — the errand's owner can accept or decline it.");
+            if (!error) { await loadSharedErrands(); await loadAll(); }
+          });
+        });
+        li.appendChild(runBtn);
+        matchUl.appendChild(li);
+      }
+    }
+  }
+  // My runs — runs I proposed, with covered items and per-item
+  // status. Owner names appear only after that owner accepts.
+  const runsUl = document.getElementById("list-errand-runs");
+  if (runsUl) {
+    runsUl.replaceChildren();
+    if (featureOff) {
+      const li = document.createElement("li");
+      li.textContent = FEATURE_OFF_TEXT;
+      runsUl.appendChild(li);
+    } else if (runsError) {
+      const li = document.createElement("li");
+      li.textContent = "Could not load runs: " + (runsError.message || "unknown error");
+      runsUl.appendChild(li);
+    } else if (myRuns.length === 0) {
+      const li = document.createElement("li");
+      li.textContent = "No runs yet — propose one from an errand at the same store.";
+      runsUl.appendChild(li);
+    } else {
+      for (const r of myRuns) {
+        const li = document.createElement("li");
+        li.textContent = r.store + " — " + r.status;
+        for (const it of r.items || []) {
+          const sub = document.createElement("span");
+          let itext = " " + errandText(it) + " — " + it.status;
+          if (it.status === "accepted" && it.owner_name) itext += " by " + it.owner_name;
+          sub.textContent = itext;
+          li.appendChild(sub);
+        }
+        if (r.status === "proposed") {
+          const completeBtn = document.createElement("button");
+          completeBtn.type = "button"; completeBtn.textContent = "Complete run";
+          completeBtn.addEventListener("click", async () => {
+            setText("errand-list-status", "Completing run…");
+            await withBusy(completeBtn, "Completing…", async () => {
+              const { error } = await callBoardProxy({ action: "complete-run", run_id: r.id });
+              setText("errand-list-status", error ? "Could not complete the run: " + error.message : "Run completed — accepted errands are fulfilled.");
+              if (!error) { await loadSharedErrands(); await loadAll(); }
+            });
+          });
+          li.appendChild(completeBtn);
+          const cancelBtn = document.createElement("button");
+          cancelBtn.type = "button"; cancelBtn.textContent = "Cancel run";
+          cancelBtn.addEventListener("click", async () => {
+            setText("errand-list-status", "Cancelling run…");
+            await withBusy(cancelBtn, "Cancelling…", async () => {
+              const { error } = await callBoardProxy({ action: "cancel-run", run_id: r.id });
+              setText("errand-list-status", error ? "Could not cancel the run: " + error.message : "Run cancelled.");
+              if (!error) { await loadSharedErrands(); await loadAll(); }
+            });
+          });
+          li.appendChild(cancelBtn);
+        }
+        runsUl.appendChild(li);
+      }
+    }
+  }
+  // Runs covering my errands — the runner's name is shown (they
+  // are offering); only my own items are listed. Accept or
+  // decline while the run is still proposed.
+  const covUl = document.getElementById("list-errand-runs-covering");
+  if (covUl) {
+    covUl.replaceChildren();
+    if (featureOff) {
+      const li = document.createElement("li");
+      li.textContent = FEATURE_OFF_TEXT;
+      covUl.appendChild(li);
+    } else if (runsError) {
+      const li = document.createElement("li");
+      li.textContent = "Could not load runs: " + (runsError.message || "unknown error");
+      covUl.appendChild(li);
+    } else if (covering.length === 0) {
+      const li = document.createElement("li");
+      li.textContent = "No runs cover your errands yet.";
+      covUl.appendChild(li);
+    } else {
+      for (const r of covering) {
+        const li = document.createElement("li");
+        li.textContent = r.store + " — run by " + (r.runner_name || "someone") + " — " + r.status;
+        for (const it of r.items || []) {
+          const sub = document.createElement("span");
+          sub.textContent = " " + errandText(it) + " — " + it.status;
+          li.appendChild(sub);
+          if (r.status === "proposed" && it.status === "pending") {
+            const acceptBtn = document.createElement("button");
+            acceptBtn.type = "button"; acceptBtn.textContent = "Accept";
+            acceptBtn.addEventListener("click", async () => {
+              setText("errand-list-status", "Accepting…");
+              await withBusy(acceptBtn, "Accepting…", async () => {
+                const { error } = await callBoardProxy({ action: "accept-run", run_id: r.id, errand_id: it.errand_id });
+                setText("errand-list-status", error ? "Could not accept: " + error.message : "Accepted — the runner can now see your name. Sort out contact between yourselves.");
+                if (!error) { await loadSharedErrands(); await loadAll(); }
+              });
+            });
+            li.appendChild(acceptBtn);
+            const declineBtn = document.createElement("button");
+            declineBtn.type = "button"; declineBtn.textContent = "Decline";
+            declineBtn.addEventListener("click", async () => {
+              setText("errand-list-status", "Declining…");
+              await withBusy(declineBtn, "Declining…", async () => {
+                const { error } = await callBoardProxy({ action: "decline-run", run_id: r.id, errand_id: it.errand_id });
+                setText("errand-list-status", error ? "Could not decline: " + error.message : "Declined — your errand stays open for another runner.");
+                if (!error) { await loadSharedErrands(); await loadAll(); }
+              });
+            });
+            li.appendChild(declineBtn);
+          }
+        }
+        covUl.appendChild(li);
+      }
+    }
+  }
+  // Fulfilled errands — the arrangement already happened, so the
+  // runner's name is shown.
+  const fulUl = document.getElementById("list-errands-fulfilled");
+  if (fulUl) {
+    fulUl.replaceChildren();
+    if (featureOff) {
+      const li = document.createElement("li");
+      li.textContent = FEATURE_OFF_TEXT;
+      fulUl.appendChild(li);
+    } else if (errandsError) {
+      const li = document.createElement("li");
+      li.textContent = "Could not load errands: " + (errandsError.message || "unknown error");
+      fulUl.appendChild(li);
+    } else if (fulfilled.length === 0) {
+      const li = document.createElement("li");
+      li.textContent = "Nothing fulfilled yet.";
+      fulUl.appendChild(li);
+    } else {
+      for (const f of fulfilled) {
+        const li = document.createElement("li");
+        li.textContent = errandText(f) + " — picked up by " + (f.runner_name || "someone");
+        fulUl.appendChild(li);
+      }
+    }
+  }
+}
+async function loadSharedErrands(seq) {
+  const ul = document.getElementById("list-errands");
+  if (!ul) return;
+  const user = await currentUser();
+  if (!user || !selectedGroupId) {
+    for (const id of ["list-errands", "list-errands-matching", "list-errand-runs", "list-errand-runs-covering", "list-errands-fulfilled"]) {
+      const el = document.getElementById(id);
+      if (!el) continue;
+      el.replaceChildren();
+      const li = document.createElement("li");
+      li.textContent = "Sign in and select a group to see shared errands.";
+      el.appendChild(li);
+    }
+    return;
+  }
+  const myRole = (selectedMembership() || {}).role || null;
+  const { data: errandsData, error: errandsError } = await callBoardProxy({ action: "list-errands", group_id: selectedGroupId }).catch(() => ({ data: null, error: { message: "Board connection failed." }, status: 0 }));
+  if (seq !== undefined && seq !== loadSeq) return;
+  const { data: runsData, error: runsError } = await callBoardProxy({ action: "list-runs", group_id: selectedGroupId }).catch(() => ({ data: null, error: { message: "Board connection failed." }, status: 0 }));
+  if (seq !== undefined && seq !== loadSeq) return;
+  lastSharedErrandsData = { errands: errandsData, runs: runsData };
+  lastSharedErrandsError = { errands: errandsError, runs: runsError };
+  lastSharedErrandsRole = myRole;
+  lastSharedErrandsUserId = user.id;
+  renderSharedErrands(errandsData, runsData, errandsError, runsError, myRole, user.id);
+}
+// --- Carpooling (V3): match drivers and passengers, then agree
+// seats, pickup points, detours, and arrival times. A trip is the
+// driver's own declaration — where they are going (a free-text
+// destination label), seats offered, departure time, pickup
+// points, and how far they will detour — standing until cancelled
+// or departed. Matching is normalised exact text only, on the
+// DESTINATION label ("Changi Airport" == "changi airport",
+// "Changi Airport" != "Changi Airport T1" != "Jurong East MRT"),
+// PLUS departures within 2 hours — never on availability,
+// willingness, or anything inferred, and never on location: the
+// platform has NO location data, so the PWA says so plainly.
+// Privacy is the shared-interests / help-matching shape, adapted
+// because a driver must know who to pick up: trips are public
+// declarations — any member sees the destination, driver name,
+// seats, times, and pickup points — but who asked for a seat is
+// visible only to the driver and the requester; every other member
+// sees counts only. After the driver accepts, both sides see each
+// other's name — that IS the arrangement. Any active member
+// (Observer included) can list trips and request a seat; only
+// writers can offer trips — the server enforces it, and the form
+// is hidden for Observers with a plain line saying so. The
+// flag-off line and hidden form follow the fair-effort/household
+// lesson. Reads ONLY the shape the server returns: list-trips
+// {my_trips, trips, matching_trips}.
+function renderCarpooling(tripsData, tripsError, myRole, myUserId) {
+  const FEATURE_OFF_TEXT = "That feature is off for this group — enable it in Settings.";
+  const OBSERVER_TEXT = "Only group writers can offer trips.";
+  const featureOff = !!(loadedFlags && loadedFlags.carpooling === false);
+  const isObserver = myRole === "Observer";
+  const offerForm = document.getElementById("form-offer-trip");
+  if (offerForm) offerForm.style.display = (featureOff || isObserver) ? "none" : "";
+  const offerStatus = document.getElementById("trip-status");
+  if (offerStatus) {
+    if (featureOff) offerStatus.textContent = FEATURE_OFF_TEXT;
+    else if (isObserver) offerStatus.textContent = OBSERVER_TEXT;
+    else if (offerStatus.textContent === FEATURE_OFF_TEXT || offerStatus.textContent === OBSERVER_TEXT) offerStatus.textContent = "";
+  }
+  const myTrips = (tripsData && tripsData.my_trips) || [];
+  const matching = (tripsData && tripsData.matching_trips) || [];
+  const others = (tripsData && tripsData.trips) || [];
+  const fmtTime = (iso) => {
+    try { return new Date(iso).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }); } catch (e) { return iso; }
+  };
+  const tripText = (t) => {
+    let text = "\u201c" + t.destination + "\u201d — " + fmtTime(t.departure_at);
+    if (t.arrival_at) text += " \u2192 " + fmtTime(t.arrival_at);
+    text += " — " + t.seats_free + " of " + t.seats_total + " seats free — pickup: " + t.pickup_points;
+    if (t.detour_note) text += " (detour: " + t.detour_note + ")";
+    return text;
+  };
+  // My trips — with the seat requests on each (the driver sees
+  // who asked, because the passenger chose this driver), and a
+  // cancel button while the trip is live.
+  const myUl = document.getElementById("list-my-trips");
+  if (myUl) {
+    myUl.replaceChildren();
+    if (featureOff) {
+      const li = document.createElement("li");
+      li.textContent = FEATURE_OFF_TEXT;
+      myUl.appendChild(li);
+    } else if (tripsError) {
+      const li = document.createElement("li");
+      li.textContent = "Could not load trips: " + (tripsError.message || "unknown error");
+      myUl.appendChild(li);
+    } else if (myTrips.length === 0) {
+      const li = document.createElement("li");
+      li.textContent = "No trips yet — offer one above.";
+      myUl.appendChild(li);
+    } else {
+      for (const t of myTrips) {
+        const li = document.createElement("li");
+        li.textContent = tripText(t) + " — " + t.matching_count + (t.matching_count === 1 ? " matching trip" : " matching trips");
+        for (const r of t.seat_requests || []) {
+          const sub = document.createElement("span");
+          let rtext = " " + (r.passenger_name || "someone") + " asked for " + r.seats_needed + (r.seats_needed === 1 ? " seat" : " seats") + ", pickup " + r.pickup_point;
+          if (r.note) rtext += " (" + r.note + ")";
+          rtext += " — " + r.status;
+          sub.textContent = rtext;
+          li.appendChild(sub);
+          if (r.status === "pending") {
+            const acceptBtn = document.createElement("button");
+            acceptBtn.type = "button"; acceptBtn.textContent = "Accept seat";
+            acceptBtn.addEventListener("click", async () => {
+              setText("trip-list-status", "Accepting…");
+              await withBusy(acceptBtn, "Accepting…", async () => {
+                const { error } = await callBoardProxy({ action: "accept-seat", request_id: r.id });
+                setText("trip-list-status", error ? "Could not accept: " + error.message : "Seat accepted — the passenger can now see your name. Sort out contact between yourselves.");
+                if (!error) { await loadCarpooling(); await loadAll(); }
+              });
+            });
+            li.appendChild(acceptBtn);
+            const declineBtn = document.createElement("button");
+            declineBtn.type = "button"; declineBtn.textContent = "Decline seat";
+            declineBtn.addEventListener("click", async () => {
+              setText("trip-list-status", "Declining…");
+              await withBusy(declineBtn, "Declining…", async () => {
+                const { error } = await callBoardProxy({ action: "decline-seat", request_id: r.id });
+                setText("trip-list-status", error ? "Could not decline: " + error.message : "Declined — the passenger can ask again.");
+                if (!error) { await loadCarpooling(); await loadAll(); }
+              });
+            });
+            li.appendChild(declineBtn);
+          }
+        }
+        const cancelBtn = document.createElement("button");
+        cancelBtn.type = "button"; cancelBtn.textContent = "Cancel trip";
+        cancelBtn.addEventListener("click", async () => {
+          setText("trip-list-status", "Cancelling trip…");
+          await withBusy(cancelBtn, "Cancelling…", async () => {
+            const { error } = await callBoardProxy({ action: "cancel-trip", trip_id: t.id });
+            setText("trip-list-status", error ? "Could not cancel the trip: " + error.message : "Trip cancelled.");
+            if (!error) { await loadCarpooling(); await loadAll(); }
+          });
+        });
+        li.appendChild(cancelBtn);
+        myUl.appendChild(li);
+      }
+    }
+  }
+  // Trips matching mine + other trips — the same request controls
+  // for both lists: seats + pickup point + a Request button, or
+  // the caller's own request with a Withdraw button, or a plain
+  // "No seats free" line. Who else asked is never shown here —
+  // counts only.
+  const requestControls = (t, li) => {
+    const mine = t.my_request;
+    if (mine) {
+      const sub = document.createElement("span");
+      sub.textContent = " You asked for " + mine.seats_needed + (mine.seats_needed === 1 ? " seat" : " seats") + " — " + mine.status + ".";
+      li.appendChild(sub);
+      if (mine.status === "pending" || mine.status === "accepted") {
+        const wdBtn = document.createElement("button");
+        wdBtn.type = "button"; wdBtn.textContent = "Withdraw request";
+        wdBtn.addEventListener("click", async () => {
+          setText("trip-list-status", "Withdrawing…");
+          await withBusy(wdBtn, "Withdrawing…", async () => {
+            const { error } = await callBoardProxy({ action: "withdraw-seat", request_id: mine.id });
+            setText("trip-list-status", error ? "Could not withdraw: " + error.message : "Request withdrawn.");
+            if (!error) { await loadCarpooling(); await loadAll(); }
+          });
+        });
+        li.appendChild(wdBtn);
+      }
+      return;
+    }
+    if (t.seats_free <= 0) {
+      const sub = document.createElement("span");
+      sub.textContent = " No seats free.";
+      li.appendChild(sub);
+      return;
+    }
+    const seatsInput = document.createElement("input");
+    seatsInput.type = "number"; seatsInput.min = "1"; seatsInput.max = "4"; seatsInput.step = "1"; seatsInput.value = "1";
+    seatsInput.placeholder = "Seats";
+    const pickupInput = document.createElement("input");
+    pickupInput.type = "text"; pickupInput.maxLength = 200; pickupInput.placeholder = "e.g. Clementi MRT";
+    const reqBtn = document.createElement("button");
+    reqBtn.type = "button"; reqBtn.textContent = "Request a seat";
+    reqBtn.addEventListener("click", async () => {
+      const seatsNeeded = Number(seatsInput.value);
+      const pickupPoint = (pickupInput.value || "").trim();
+      if (!Number.isInteger(seatsNeeded) || seatsNeeded < 1 || seatsNeeded > 4) { setText("trip-list-status", "Seats needed is a whole number, 1 to 4."); return; }
+      if (!pickupPoint) { setText("trip-list-status", "Say where you want to be picked up."); return; }
+      if (pickupPoint.length > 200) { setText("trip-list-status", "The pickup point is at most 200 characters."); return; }
+      setText("trip-list-status", "Requesting a seat…");
+      await withBusy(reqBtn, "Requesting…", async () => {
+        const { data: result, error } = await callBoardProxy({ action: "request-seat", trip_id: t.id, seats_needed: seatsNeeded, pickup_point: pickupPoint });
+        setText("trip-list-status", error ? "Could not request a seat: " + error.message : "Seat requested — the driver can accept or decline it.");
+        if (!error) { await loadCarpooling(); await loadAll(); }
+      });
+    });
+    li.appendChild(seatsInput);
+    li.appendChild(pickupInput);
+    li.appendChild(reqBtn);
+  };
+  const renderOtherList = (ul, list, emptyText) => {
+    if (!ul) return;
+    ul.replaceChildren();
+    if (featureOff) {
+      const li = document.createElement("li");
+      li.textContent = FEATURE_OFF_TEXT;
+      ul.appendChild(li);
+    } else if (tripsError) {
+      const li = document.createElement("li");
+      li.textContent = "Could not load trips: " + (tripsError.message || "unknown error");
+      ul.appendChild(li);
+    } else if (list.length === 0) {
+      const li = document.createElement("li");
+      li.textContent = emptyText;
+      ul.appendChild(li);
+    } else {
+      for (const t of list) {
+        const li = document.createElement("li");
+        li.textContent = (t.driver_name || "someone") + ": " + tripText(t) + " — " + t.pending_count + " pending, " + t.accepted_count + " accepted";
+        requestControls(t, li);
+        ul.appendChild(li);
+      }
+    }
+  };
+  renderOtherList(document.getElementById("list-matching-trips"), matching, "No trips match yours yet.");
+  renderOtherList(document.getElementById("list-trips"), others, "No other trips yet.");
+}
+async function loadCarpooling(seq) {
+  const ul = document.getElementById("list-my-trips");
+  if (!ul) return;
+  const user = await currentUser();
+  if (!user || !selectedGroupId) {
+    for (const id of ["list-my-trips", "list-matching-trips", "list-trips"]) {
+      const el = document.getElementById(id);
+      if (!el) continue;
+      el.replaceChildren();
+      const li = document.createElement("li");
+      li.textContent = "Sign in and select a group to see carpooling.";
+      el.appendChild(li);
+    }
+    return;
+  }
+  const myRole = (selectedMembership() || {}).role || null;
+  const { data: tripsData, error: tripsError } = await callBoardProxy({ action: "list-trips", group_id: selectedGroupId }).catch(() => ({ data: null, error: { message: "Board connection failed." }, status: 0 }));
+  if (seq !== undefined && seq !== loadSeq) return;
+  lastCarpoolingData = tripsData;
+  lastCarpoolingError = tripsError;
+  lastCarpoolingRole = myRole;
+  lastCarpoolingUserId = user.id;
+  renderCarpooling(tripsData, tripsError, myRole, user.id);
+}
+// --- Borrowing and lending (V3): match requests with items
+// people have offered, agree collection and return, and sort
+// out competing requests fairly. An item is the owner's own
+// declaration — a free-text item label plus what condition
+// it is in — standing until removed. Matching is normalised
+// exact text only, on the ITEM label ("Drill" == "drill" ==
+// "  DRILL  "; "Drill" != "Drill bits" != "Ladder") — never
+// on availability, willingness, or anything inferred, and
+// never on a taxonomy: the platform has NO item catalogue,
+// so the PWA says so plainly. A loan is agreed only when
+// the borrower asks (with collection and return dates) and
+// the owner accepts — first confirmed wins: accepting one
+// request auto-declines the other pending requests for the
+// same item whose dates overlap. Privacy is the
+// shared-interests / help-matching shape, adapted because
+// an owner must know who is asking and when: offered items
+// are public declarations — any member sees the item, owner
+// name, and condition — but who requested an item is
+// visible only to the owner and the requester; every other
+// member sees counts only. After the owner accepts, both
+// sides see each other's name — that IS the loan. Any active
+// member (Observer included) can list items and request one;
+// only writers can offer items — the server enforces it,
+// and the form is hidden for Observers with a plain line
+// saying so. The flag-off line and hidden form follow the
+// fair-effort/household lesson. Reads ONLY the shapes the
+// server returns: list-borrow-items {my_items,
+// available_items} and list-borrow-requests {my_requests,
+// requests_for_me}.
+function renderBorrowing(itemsData, requestsData, itemsError, requestsError, myRole, myUserId) {
+  const FEATURE_OFF_TEXT = "That feature is off for this group — enable it in Settings.";
+  const OBSERVER_TEXT = "Only group writers can offer items.";
+  const featureOff = !!(loadedFlags && loadedFlags.borrowing === false);
+  const isObserver = myRole === "Observer";
+  const addForm = document.getElementById("form-add-borrow-item");
+  if (addForm) addForm.style.display = (featureOff || isObserver) ? "none" : "";
+  const addStatus = document.getElementById("borrow-item-status");
+  if (addStatus) {
+    if (featureOff) addStatus.textContent = FEATURE_OFF_TEXT;
+    else if (isObserver) addStatus.textContent = OBSERVER_TEXT;
+    else if (addStatus.textContent === FEATURE_OFF_TEXT || addStatus.textContent === OBSERVER_TEXT) addStatus.textContent = "";
+  }
+  const myItems = (itemsData && itemsData.my_items) || [];
+  const available = (itemsData && itemsData.available_items) || [];
+  const myRequests = (requestsData && requestsData.my_requests) || [];
+  const requestsForMe = (requestsData && requestsData.requests_for_me) || [];
+  const fmtDate = (d) => {
+    try { return new Date(d + "T00:00:00Z").toLocaleDateString([], { month: "short", day: "numeric" }); } catch (e) { return d; }
+  };
+  const datesText = (r) => fmtDate(r.collect_at) + " \u2192 " + fmtDate(r.return_at);
+  const itemText = (t) => {
+    let text = "\u201c" + t.item + "\u201d";
+    if (t.condition) text += " — " + t.condition;
+    return text;
+  };
+  // My items — with the requests on each (the owner sees who
+  // asked and when, because the borrower chose this owner),
+  // Accept/Decline for pending requests, a Return button for
+  // accepted loans, and a Remove button while the item is
+  // offered.
+  const myUl = document.getElementById("list-my-borrow-items");
+  if (myUl) {
+    myUl.replaceChildren();
+    if (featureOff) {
+      const li = document.createElement("li");
+      li.textContent = FEATURE_OFF_TEXT;
+      myUl.appendChild(li);
+    } else if (itemsError) {
+      const li = document.createElement("li");
+      li.textContent = "Could not load items: " + (itemsError.message || "unknown error");
+      myUl.appendChild(li);
+    } else if (myItems.length === 0) {
+      const li = document.createElement("li");
+      li.textContent = "No items yet — offer one above.";
+      myUl.appendChild(li);
+    } else {
+      for (const t of myItems) {
+        const li = document.createElement("li");
+        li.textContent = itemText(t) + " — " + t.matching_count + (t.matching_count === 1 ? " matching item" : " matching items") + " — " + t.pending_request_count + (t.pending_request_count === 1 ? " request waiting" : " requests waiting");
+        for (const r of requestsForMe.filter((x) => x.item_id === t.id)) {
+          const sub = document.createElement("span");
+          let rtext = " " + (r.borrower_name || "someone") + " asked to borrow, " + datesText(r) + " — " + r.status;
+          if (r.overdue) rtext += " — OVERDUE, was due " + fmtDate(r.return_at);
+          sub.textContent = rtext;
+          li.appendChild(sub);
+          if (r.status === "pending") {
+            const acceptBtn = document.createElement("button");
+            acceptBtn.type = "button"; acceptBtn.textContent = "Accept request";
+            acceptBtn.addEventListener("click", async () => {
+              setText("borrow-list-status", "Accepting…");
+              await withBusy(acceptBtn, "Accepting…", async () => {
+                const { error } = await callBoardProxy({ action: "accept-borrow-request", request_id: r.id });
+                setText("borrow-list-status", error ? "Could not accept: " + error.message : "Loan agreed — the borrower can now see your name. Sort out collection between yourselves.");
+                if (!error) { await loadBorrowing(); await loadAll(); }
+              });
+            });
+            li.appendChild(acceptBtn);
+            const declineBtn = document.createElement("button");
+            declineBtn.type = "button"; declineBtn.textContent = "Decline request";
+            declineBtn.addEventListener("click", async () => {
+              setText("borrow-list-status", "Declining…");
+              await withBusy(declineBtn, "Declining…", async () => {
+                const { error } = await callBoardProxy({ action: "decline-borrow-request", request_id: r.id });
+                setText("borrow-list-status", error ? "Could not decline: " + error.message : "Declined — the borrower can ask again.");
+                if (!error) { await loadBorrowing(); await loadAll(); }
+              });
+            });
+            li.appendChild(declineBtn);
+          }
+          if (r.status === "accepted") {
+            const returnBtn = document.createElement("button");
+            returnBtn.type = "button"; returnBtn.textContent = "Mark returned";
+            returnBtn.addEventListener("click", async () => {
+              setText("borrow-list-status", "Marking returned…");
+              await withBusy(returnBtn, "Marking…", async () => {
+                const { error } = await callBoardProxy({ action: "return-borrow-item", request_id: r.id });
+                setText("borrow-list-status", error ? "Could not mark returned: " + error.message : "Marked returned.");
+                if (!error) { await loadBorrowing(); await loadAll(); }
+              });
+            });
+            li.appendChild(returnBtn);
+          }
+        }
+        const removeBtn = document.createElement("button");
+        removeBtn.type = "button"; removeBtn.textContent = "Remove item";
+        removeBtn.addEventListener("click", async () => {
+          setText("borrow-list-status", "Removing item…");
+          await withBusy(removeBtn, "Removing…", async () => {
+            const { error } = await callBoardProxy({ action: "remove-borrow-item", item_id: t.id });
+            setText("borrow-list-status", error ? "Could not remove the item: " + error.message : "Item removed — its pending requests were declined, its loans stay returnable.");
+            if (!error) { await loadBorrowing(); await loadAll(); }
+          });
+        });
+        li.appendChild(removeBtn);
+        myUl.appendChild(li);
+      }
+    }
+  }
+  // Items I can borrow — the request controls for each item
+  // (collection + return dates + a Request button), or the
+  // caller's own live request on it with a Withdraw button,
+  // or the accepted loan with a Return button. Who else
+  // asked is never shown here — counts only.
+  const availUl = document.getElementById("list-borrow-available");
+  if (availUl) {
+    availUl.replaceChildren();
+    if (featureOff) {
+      const li = document.createElement("li");
+      li.textContent = FEATURE_OFF_TEXT;
+      availUl.appendChild(li);
+    } else if (itemsError) {
+      const li = document.createElement("li");
+      li.textContent = "Could not load items: " + (itemsError.message || "unknown error");
+      availUl.appendChild(li);
+    } else if (available.length === 0) {
+      const li = document.createElement("li");
+      li.textContent = "No items to borrow yet.";
+      availUl.appendChild(li);
+    } else {
+      for (const t of available) {
+        const li = document.createElement("li");
+        li.textContent = (t.owner_name || "someone") + ": " + itemText(t) + " — " + t.pending_request_count + (t.pending_request_count === 1 ? " request waiting" : " requests waiting");
+        const mine = myRequests.find((r) => r.item_id === t.id && (r.status === "pending" || r.status === "accepted"));
+        if (mine) {
+          const sub = document.createElement("span");
+          if (mine.status === "pending") sub.textContent = " You asked to borrow, " + datesText(mine) + " — pending.";
+          else sub.textContent = " You have it, due " + fmtDate(mine.return_at) + " — accepted." + (mine.overdue ? " OVERDUE." : "");
+          li.appendChild(sub);
+          if (mine.status === "pending") {
+            const wdBtn = document.createElement("button");
+            wdBtn.type = "button"; wdBtn.textContent = "Withdraw request";
+            wdBtn.addEventListener("click", async () => {
+              setText("borrow-list-status", "Withdrawing…");
+              await withBusy(wdBtn, "Withdrawing…", async () => {
+                const { error } = await callBoardProxy({ action: "withdraw-borrow-request", request_id: mine.id });
+                setText("borrow-list-status", error ? "Could not withdraw: " + error.message : "Request withdrawn.");
+                if (!error) { await loadBorrowing(); await loadAll(); }
+              });
+            });
+            li.appendChild(wdBtn);
+          } else {
+            const returnBtn = document.createElement("button");
+            returnBtn.type = "button"; returnBtn.textContent = "Mark returned";
+            returnBtn.addEventListener("click", async () => {
+              setText("borrow-list-status", "Marking returned…");
+              await withBusy(returnBtn, "Marking…", async () => {
+                const { error } = await callBoardProxy({ action: "return-borrow-item", request_id: mine.id });
+                setText("borrow-list-status", error ? "Could not mark returned: " + error.message : "Marked returned.");
+                if (!error) { await loadBorrowing(); await loadAll(); }
+              });
+            });
+            li.appendChild(returnBtn);
+          }
+        } else {
+          const collectInput = document.createElement("input");
+          collectInput.type = "date";
+          const returnInput = document.createElement("input");
+          returnInput.type = "date";
+          const reqBtn = document.createElement("button");
+          reqBtn.type = "button"; reqBtn.textContent = "Request to borrow";
+          reqBtn.addEventListener("click", async () => {
+            const collectAt = (collectInput.value || "").trim();
+            const returnAt = (returnInput.value || "").trim();
+            const today = new Date().toISOString().slice(0, 10);
+            if (!/^\d{4}-\d{2}-\d{2}$/.test(collectAt) || !/^\d{4}-\d{2}-\d{2}$/.test(returnAt)) { setText("borrow-list-status", "Pick a collection date and a return date."); return; }
+            if (collectAt < today) { setText("borrow-list-status", "Collection must be today or later."); return; }
+            if (returnAt < collectAt) { setText("borrow-list-status", "Return must be on or after collection."); return; }
+            setText("borrow-list-status", "Requesting to borrow…");
+            await withBusy(reqBtn, "Requesting…", async () => {
+              const { data: result, error } = await callBoardProxy({ action: "request-borrow", item_id: t.id, collect_at: collectAt, return_at: returnAt });
+              setText("borrow-list-status", error ? "Could not request: " + error.message : "Borrow requested — the owner can accept or decline it.");
+              if (!error) { await loadBorrowing(); await loadAll(); }
+            });
+          });
+          li.appendChild(collectInput);
+          li.appendChild(returnInput);
+          li.appendChild(reqBtn);
+        }
+        availUl.appendChild(li);
+      }
+    }
+  }
+  // My requests — as borrower: the item, the owner, the
+  // agreed dates, the status, and whether the loan is
+  // overdue, with a Return button on accepted loans.
+  const reqUl = document.getElementById("list-my-borrow-requests");
+  if (reqUl) {
+    reqUl.replaceChildren();
+    if (featureOff) {
+      const li = document.createElement("li");
+      li.textContent = FEATURE_OFF_TEXT;
+      reqUl.appendChild(li);
+    } else if (requestsError) {
+      const li = document.createElement("li");
+      li.textContent = "Could not load requests: " + (requestsError.message || "unknown error");
+      reqUl.appendChild(li);
+    } else if (myRequests.length === 0) {
+      const li = document.createElement("li");
+      li.textContent = "No borrow requests yet.";
+      reqUl.appendChild(li);
+    } else {
+      for (const r of myRequests) {
+        const li = document.createElement("li");
+        let text = "\u201c" + r.item + "\u201d from " + (r.owner_name || "someone") + " — " + datesText(r) + " — " + r.status;
+        if (r.overdue) text += " — OVERDUE, was due " + fmtDate(r.return_at);
+        li.textContent = text;
+        if (r.status === "accepted") {
+          const returnBtn = document.createElement("button");
+          returnBtn.type = "button"; returnBtn.textContent = "Mark returned";
+          returnBtn.addEventListener("click", async () => {
+            setText("borrow-list-status", "Marking returned…");
+            await withBusy(returnBtn, "Marking…", async () => {
+              const { error } = await callBoardProxy({ action: "return-borrow-item", request_id: r.id });
+              setText("borrow-list-status", error ? "Could not mark returned: " + error.message : "Marked returned.");
+              if (!error) { await loadBorrowing(); await loadAll(); }
+            });
+          });
+          li.appendChild(returnBtn);
+        }
+        if (r.status === "pending") {
+          const wdBtn = document.createElement("button");
+          wdBtn.type = "button"; wdBtn.textContent = "Withdraw request";
+          wdBtn.addEventListener("click", async () => {
+            setText("borrow-list-status", "Withdrawing…");
+            await withBusy(wdBtn, "Withdrawing…", async () => {
+              const { error } = await callBoardProxy({ action: "withdraw-borrow-request", request_id: r.id });
+              setText("borrow-list-status", error ? "Could not withdraw: " + error.message : "Request withdrawn.");
+              if (!error) { await loadBorrowing(); await loadAll(); }
+            });
+          });
+          li.appendChild(wdBtn);
+        }
+        reqUl.appendChild(li);
+      }
+    }
+  }
+}
+async function loadBorrowing(seq) {
+  const ul = document.getElementById("list-my-borrow-items");
+  if (!ul) return;
+  const user = await currentUser();
+  if (!user || !selectedGroupId) {
+    for (const id of ["list-my-borrow-items", "list-borrow-available", "list-my-borrow-requests"]) {
+      const el = document.getElementById(id);
+      if (!el) continue;
+      el.replaceChildren();
+      const li = document.createElement("li");
+      li.textContent = "Sign in and select a group to see borrowing.";
+      el.appendChild(li);
+    }
+    return;
+  }
+  const myRole = (selectedMembership() || {}).role || null;
+  const { data: itemsData, error: itemsError } = await callBoardProxy({ action: "list-borrow-items", group_id: selectedGroupId }).catch(() => ({ data: null, error: { message: "Board connection failed." }, status: 0 }));
+  const { data: requestsData, error: requestsError } = await callBoardProxy({ action: "list-borrow-requests", group_id: selectedGroupId }).catch(() => ({ data: null, error: { message: "Board connection failed." }, status: 0 }));
+  if (seq !== undefined && seq !== loadSeq) return;
+  lastBorrowingItemsData = itemsData;
+  lastBorrowingRequestsData = requestsData;
+  lastBorrowingItemsError = itemsError;
+  lastBorrowingRequestsError = requestsError;
+  lastBorrowingRole = myRole;
+  lastBorrowingUserId = user.id;
+  renderBorrowing(itemsData, requestsData, itemsError, requestsError, myRole, user.id);
+}
+// --- Shared things, booked fairly (V3): coordinate access to
+// a shared car, room, piece of equipment, or other limited
+// thing alongside people's availability. A thing is a
+// registered name (+ notes) standing until removed — one live
+// thing per normalised name per group, because the name IS
+// the thing's identity ("Family car" == "family car" ==
+// "  FAMILY CAR  "; "Family car" != "Family car 2" != "Car").
+// A booking is a time window with a purpose, confirmed the
+// moment it is created — there is no propose/confirm flow;
+// the conflict check IS the gate. First confirmed wins: two
+// BOOKED bookings for the same thing may never overlap
+// (half-open — back-to-back bookings do not conflict); the
+// second overlapping booking is refused; cancelling frees
+// the window. A booking is also checked against the BOOKER's
+// own availability over the window (the carpooling shape) —
+// the server refuses it when the booker is busy. Privacy is
+// the swaps shape, not the shared-interests shape: the whole
+// calendar is group-visible by design — any member sees who
+// booked the thing and when — because the group needs to
+// know why the thing is busy; the protection is the conflict
+// check, not secrecy. Any active member (Observer included)
+// can list things and book one; only writers can register
+// things — the server enforces it, and the form is hidden
+// for Observers with a plain line saying so. The flag-off
+// line and hidden form follow the fair-effort/household
+// lesson. Reads ONLY the shapes the server returns:
+// list-shared-things {my_things, available_things} and
+// list-shared-thing-bookings {my_bookings, thing_bookings}.
+function renderSharedThings(thingsData, bookingsData, thingsError, bookingsError, myRole, myUserId) {
+  const FEATURE_OFF_TEXT = "That feature is off for this group — enable it in Settings.";
+  const OBSERVER_TEXT = "Only group writers can register things.";
+  const featureOff = !!(loadedFlags && loadedFlags.shared_things === false);
+  const isObserver = myRole === "Observer";
+  const addForm = document.getElementById("form-add-shared-thing");
+  if (addForm) addForm.style.display = (featureOff || isObserver) ? "none" : "";
+  const addStatus = document.getElementById("shared-thing-status");
+  if (addStatus) {
+    if (featureOff) addStatus.textContent = FEATURE_OFF_TEXT;
+    else if (isObserver) addStatus.textContent = OBSERVER_TEXT;
+    else if (addStatus.textContent === FEATURE_OFF_TEXT || addStatus.textContent === OBSERVER_TEXT) addStatus.textContent = "";
+  }
+  const myThings = (thingsData && thingsData.my_things) || [];
+  const available = (thingsData && thingsData.available_things) || [];
+  const myBookings = (bookingsData && bookingsData.my_bookings) || [];
+  const calendar = (bookingsData && bookingsData.thing_bookings) || [];
+  const fmtWhen = (d) => {
+    try { return new Date(d).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }); } catch (e) { return d; }
+  };
+  const windowText = (r) => fmtWhen(r.start_at) + " \u2192 " + fmtWhen(r.end_at);
+  const thingText = (t) => {
+    let text = "\u201c" + t.name + "\u201d";
+    if (t.notes) text += " — " + t.notes;
+    return text;
+  };
+  const countText = (n) => n + (n === 1 ? " upcoming booking" : " upcoming bookings");
+  const isLiveBooking = (r) => r.status === "booked" && new Date(r.end_at) > new Date();
+  const cancelBooking = (bookingId, btn) => {
+    setText("shared-thing-list-status", "Cancelling booking…");
+    return withBusy(btn, "Cancelling…", async () => {
+      const { error } = await callBoardProxy({ action: "cancel-shared-thing-booking", booking_id: bookingId });
+      setText("shared-thing-list-status", error ? "Could not cancel: " + error.message : "Booking cancelled — the window is free again.");
+      if (!error) { await loadSharedThings(); await loadAll(); }
+    });
+  };
+  // My things — with the upcoming booking count and a Remove
+  // button while the thing is registered. Removing cancels
+  // its future bookings; past bookings stay as history.
+  const myUl = document.getElementById("list-my-shared-things");
+  if (myUl) {
+    myUl.replaceChildren();
+    if (featureOff) {
+      const li = document.createElement("li");
+      li.textContent = FEATURE_OFF_TEXT;
+      myUl.appendChild(li);
+    } else if (thingsError) {
+      const li = document.createElement("li");
+      li.textContent = "Could not load things: " + (thingsError.message || "unknown error");
+      myUl.appendChild(li);
+    } else if (myThings.length === 0) {
+      const li = document.createElement("li");
+      li.textContent = "No things yet — register one above.";
+      myUl.appendChild(li);
+    } else {
+      for (const t of myThings) {
+        const li = document.createElement("li");
+        li.textContent = thingText(t) + " — " + countText(t.upcoming_booking_count);
+        const removeBtn = document.createElement("button");
+        removeBtn.type = "button"; removeBtn.textContent = "Remove thing";
+        removeBtn.addEventListener("click", async () => {
+          setText("shared-thing-list-status", "Removing thing…");
+          await withBusy(removeBtn, "Removing…", async () => {
+            const { data: result, error } = await callBoardProxy({ action: "remove-shared-thing", thing_id: t.id });
+            setText("shared-thing-list-status", error ? "Could not remove the thing: " + error.message : "Thing removed — its future bookings were cancelled, its past bookings stay as history.");
+            if (!error) { await loadSharedThings(); await loadAll(); }
+          });
+        });
+        li.appendChild(removeBtn);
+        myUl.appendChild(li);
+      }
+    }
+  }
+  // Things I can book — the book controls for each thing
+  // (purpose + start + end + a Book button), or my live
+  // booking on it with a Cancel button. Who else booked it
+  // is on the calendar below, not here.
+  const availUl = document.getElementById("list-shared-things-available");
+  if (availUl) {
+    availUl.replaceChildren();
+    if (featureOff) {
+      const li = document.createElement("li");
+      li.textContent = FEATURE_OFF_TEXT;
+      availUl.appendChild(li);
+    } else if (thingsError) {
+      const li = document.createElement("li");
+      li.textContent = "Could not load things: " + (thingsError.message || "unknown error");
+      availUl.appendChild(li);
+    } else if (available.length === 0) {
+      const li = document.createElement("li");
+      li.textContent = "No things to book yet.";
+      availUl.appendChild(li);
+    } else {
+      for (const t of available) {
+        const li = document.createElement("li");
+        li.textContent = (t.registrar_name || "someone") + ": " + thingText(t) + " — " + countText(t.upcoming_booking_count);
+        const mine = myBookings.find((r) => r.thing_id === t.id && isLiveBooking(r));
+        if (mine) {
+          const sub = document.createElement("span");
+          sub.textContent = " You have it booked, " + windowText(mine) + " — " + mine.purpose + ".";
+          li.appendChild(sub);
+          const cancelBtn = document.createElement("button");
+          cancelBtn.type = "button"; cancelBtn.textContent = "Cancel booking";
+          cancelBtn.addEventListener("click", async () => { await cancelBooking(mine.id, cancelBtn); });
+          li.appendChild(cancelBtn);
+        } else {
+          const purposeInput = document.createElement("input");
+          purposeInput.type = "text";
+          purposeInput.placeholder = "Purpose, e.g. Airport run";
+          const startInput = document.createElement("input");
+          startInput.type = "datetime-local";
+          const endInput = document.createElement("input");
+          endInput.type = "datetime-local";
+          const bookBtn = document.createElement("button");
+          bookBtn.type = "button"; bookBtn.textContent = "Book";
+          bookBtn.addEventListener("click", async () => {
+            const purpose = (purposeInput.value || "").trim();
+            const startAt = (startInput.value || "").trim();
+            const endAt = (endInput.value || "").trim();
+            if (!purpose) { setText("shared-thing-list-status", "Say what the booking is for."); return; }
+            if (purpose.length > 200) { setText("shared-thing-list-status", "The purpose is at most 200 characters."); return; }
+            if (!startAt || !endAt) { setText("shared-thing-list-status", "Pick a start and an end time."); return; }
+            if (isNaN(Date.parse(startAt)) || isNaN(Date.parse(endAt))) { setText("shared-thing-list-status", "Pick a start and an end time."); return; }
+            if (new Date(startAt) <= new Date()) { setText("shared-thing-list-status", "Start must be in the future."); return; }
+            if (new Date(endAt) <= new Date(startAt)) { setText("shared-thing-list-status", "End must be after start."); return; }
+            setText("shared-thing-list-status", "Booking…");
+            await withBusy(bookBtn, "Booking…", async () => {
+              const { data: result, error } = await callBoardProxy({ action: "book-shared-thing", thing_id: t.id, purpose, start_at: startAt, end_at: endAt });
+              setText("shared-thing-list-status", error ? "Could not book: " + error.message : "Booked — first come, first served, and the calendar below shows it.");
+              if (!error) { await loadSharedThings(); await loadAll(); }
+            });
+          });
+          li.appendChild(purposeInput);
+          li.appendChild(startInput);
+          li.appendChild(endInput);
+          li.appendChild(bookBtn);
+        }
+        availUl.appendChild(li);
+      }
+    }
+  }
+  // My bookings — as booker: the thing, the purpose, the
+  // window, the status, with a Cancel button on live ones.
+  const myUl2 = document.getElementById("list-my-shared-thing-bookings");
+  if (myUl2) {
+    myUl2.replaceChildren();
+    if (featureOff) {
+      const li = document.createElement("li");
+      li.textContent = FEATURE_OFF_TEXT;
+      myUl2.appendChild(li);
+    } else if (bookingsError) {
+      const li = document.createElement("li");
+      li.textContent = "Could not load bookings: " + (bookingsError.message || "unknown error");
+      myUl2.appendChild(li);
+    } else if (myBookings.length === 0) {
+      const li = document.createElement("li");
+      li.textContent = "No bookings yet.";
+      myUl2.appendChild(li);
+    } else {
+      for (const r of myBookings) {
+        const li = document.createElement("li");
+        li.textContent = "\u201c" + r.thing + "\u201d — " + r.purpose + " — " + windowText(r) + " — " + r.status;
+        if (r.status === "booked") {
+          const cancelBtn = document.createElement("button");
+          cancelBtn.type = "button"; cancelBtn.textContent = "Cancel booking";
+          cancelBtn.addEventListener("click", async () => { await cancelBooking(r.id, cancelBtn); });
+          li.appendChild(cancelBtn);
+        }
+        myUl2.appendChild(li);
+      }
+    }
+  }
+  // The group calendar — every booking, with the booker name,
+  // the purpose, the window, and the status. A booking is
+  // group-visible by design: this list IS the calendar. A
+  // Cancel button shows on my own live bookings, and on any
+  // live booking when I am Owner/Admin.
+  const calUl = document.getElementById("list-shared-thing-calendar");
+  if (calUl) {
+    calUl.replaceChildren();
+    if (featureOff) {
+      const li = document.createElement("li");
+      li.textContent = FEATURE_OFF_TEXT;
+      calUl.appendChild(li);
+    } else if (bookingsError) {
+      const li = document.createElement("li");
+      li.textContent = "Could not load bookings: " + (bookingsError.message || "unknown error");
+      calUl.appendChild(li);
+    } else if (calendar.length === 0) {
+      const li = document.createElement("li");
+      li.textContent = "No bookings yet.";
+      calUl.appendChild(li);
+    } else {
+      for (const r of calendar) {
+        const li = document.createElement("li");
+        li.textContent = (r.booker_name || "someone") + ": \u201c" + r.thing + "\u201d — " + r.purpose + " — " + windowText(r) + " — " + r.status;
+        const canCancel = r.status === "booked" && (myBookings.some((x) => x.id === r.id) || myRole === "Owner" || myRole === "Admin");
+        if (canCancel) {
+          const cancelBtn = document.createElement("button");
+          cancelBtn.type = "button"; cancelBtn.textContent = "Cancel booking";
+          cancelBtn.addEventListener("click", async () => { await cancelBooking(r.id, cancelBtn); });
+          li.appendChild(cancelBtn);
+        }
+        calUl.appendChild(li);
+      }
+    }
+  }
+}
+async function loadSharedThings(seq) {
+  const ul = document.getElementById("list-my-shared-things");
+  if (!ul) return;
+  const user = await currentUser();
+  if (!user || !selectedGroupId) {
+    for (const id of ["list-my-shared-things", "list-shared-things-available", "list-my-shared-thing-bookings", "list-shared-thing-calendar"]) {
+      const el = document.getElementById(id);
+      if (!el) continue;
+      el.replaceChildren();
+      const li = document.createElement("li");
+      li.textContent = "Sign in and select a group to see shared things.";
+      el.appendChild(li);
+    }
+    return;
+  }
+  const myRole = (selectedMembership() || {}).role || null;
+  const { data: thingsData, error: thingsError } = await callBoardProxy({ action: "list-shared-things", group_id: selectedGroupId }).catch(() => ({ data: null, error: { message: "Board connection failed." }, status: 0 }));
+  const { data: bookingsData, error: bookingsError } = await callBoardProxy({ action: "list-shared-thing-bookings", group_id: selectedGroupId }).catch(() => ({ data: null, error: { message: "Board connection failed." }, status: 0 }));
+  if (seq !== undefined && seq !== loadSeq) return;
+  lastSharedThingsData = thingsData;
+  lastSharedThingBookingsData = bookingsData;
+  lastSharedThingsError = thingsError;
+  lastSharedThingBookingsError = bookingsError;
+  lastSharedThingsRole = myRole;
+  lastSharedThingsUserId = user.id;
+  renderSharedThings(thingsData, bookingsData, thingsError, bookingsError, myRole, user.id);
+}
+// --- Group orders (V3): let one person collect an order for
+// the group, for a takeaway or a bulk purchase. The creator
+// becomes the collector — exactly one collector per order.
+// Lifecycle: open (taking items) -> closed (the collector
+// approved the complete order — the approve-before-buy gate:
+// nothing is ever bought without the collector approving the
+// complete order) -> collected (delivered / picked up) ->
+// settled (the expense is recorded). Cancel is allowed from
+// open or closed only — a collected order cannot be
+// un-bought. Close, collect, settle and cancel are the
+// collector's, or Owner/Admin for any order. Money is integer
+// cents on the server: a person's total is their own lines
+// (price x quantity) PLUS an even share of the delivery fee
+// (the expenses equal-split rule — a remainder of 1 cent goes
+// one cent each to the first orderers in order-of-first-item
+// order); totals are computed, never stored. Settlement is
+// the expenses settle-up, NOT a second payment system: ONE
+// expense — payer = the collector, amount = the order total,
+// currency = the order currency, split = by_item, one item
+// per orderer. The platform never adds GST or a service
+// charge to an order. Privacy is the swaps shape, not the
+// shared-interests shape: the whole order is group-visible
+// by design — everyone needs to see it to add to it, and
+// the collector needs to see every line to approve and buy
+// it. Any active member (Observer included) can add items to
+// an open order — an item is the orderer's own data — but
+// only writers can open an order, so the create form hides
+// for Observers with a plain line saying so (the add-item
+// forms stay open to everyone). The flag-off line and hidden
+// form follow the fair-effort/household lesson. Reads ONLY
+// the shapes the server returns: list-group-orders
+// {my_orders, orders}, each order with items, totals,
+// order_total, unpriced_count, orderer_count, expense_live.
+function renderGroupOrders(ordersData, ordersError, myRole, myUserId) {
+  const FEATURE_OFF_TEXT = "That feature is off for this group — enable it in Settings.";
+  const OBSERVER_TEXT = "Only group writers can open orders.";
+  const featureOff = !!(loadedFlags && loadedFlags.group_orders === false);
+  const isObserver = myRole === "Observer";
+  const createForm = document.getElementById("form-create-group-order");
+  if (createForm) createForm.style.display = (featureOff || isObserver) ? "none" : "";
+  const createStatus = document.getElementById("group-order-status");
+  if (createStatus) {
+    if (featureOff) createStatus.textContent = FEATURE_OFF_TEXT;
+    else if (isObserver) createStatus.textContent = OBSERVER_TEXT;
+    else if (createStatus.textContent === FEATURE_OFF_TEXT || createStatus.textContent === OBSERVER_TEXT) createStatus.textContent = "";
+  }
+  const orderMoney = (currency, n) => currency + " " + expenseMoney(n);
+  const totalsText = (o) => (o.totals || []).map((t) => (t.user_name || "someone") + " owes " + orderMoney(o.currency, t.total)).join(" · ");
+  const canManage = (o) => o.collector_id === myUserId || myRole === "Owner" || myRole === "Admin";
+  const refresh = async () => { await loadGroupOrders(); await loadAll(); };
+  const doAction = async (action, orderId, btn, busyText, doneText, extra) => {
+    setText("group-order-list-status", busyText);
+    await withBusy(btn, busyText, async () => {
+      const body = { action, order_id: orderId };
+      if (extra) Object.assign(body, extra);
+      const { error } = await callBoardProxy(body);
+      setText("group-order-list-status", error ? "Could not do that: " + error.message : doneText);
+      if (!error) await refresh();
+    });
+  };
+  // One order card: header, per-person totals, items with
+  // remove buttons, the add-item form while open, and the
+  // lifecycle buttons for the collector (or Owner/Admin).
+  const orderCard = (o) => {
+    const li = document.createElement("li");
+    const head = document.createElement("div");
+    let headText = "\u201c" + o.title + "\u201d — " + o.kind + " — " + o.status + " — total " + orderMoney(o.currency, o.order_total);
+    if (o.status === "open" && o.unpriced_count > 0) headText += " — " + o.unpriced_count + (o.unpriced_count === 1 ? " item still needs a price" : " items still need a price");
+    if (o.delivery_fee > 0) headText += " (delivery fee " + orderMoney(o.currency, o.delivery_fee) + " split evenly)";
+    if (o.note) headText += " — " + o.note;
+    head.textContent = headText;
+    li.appendChild(head);
+    const totals = document.createElement("div");
+    totals.textContent = (o.totals && o.totals.length > 0) ? totalsText(o) : "No items yet.";
+    li.appendChild(totals);
+    if (o.status === "settled") {
+      const settled = document.createElement("div");
+      settled.textContent = o.expense_live ? "Settled — see the expense in Expenses." : "Settled — the expense was removed, so the shares live outside the platform now.";
+      li.appendChild(settled);
+    }
+    const itemsUl = document.createElement("ul");
+    for (const it of (o.items || [])) {
+      const itemLi = document.createElement("li");
+      let itemText = (it.user_name || "someone") + ": " + it.item + " ×" + it.quantity;
+      if (it.price !== null && it.price !== undefined) itemText += " — " + orderMoney(o.currency, it.price) + " each, " + orderMoney(o.currency, it.line_total);
+      else itemText += " — price not set yet";
+      if (it.preferences) itemText += " (" + it.preferences + ")";
+      if (it.substitutes) itemText += " — instead: " + it.substitutes;
+      if (it.spending_limit !== null && it.spending_limit !== undefined) itemText += " — at most " + orderMoney(o.currency, it.spending_limit) + " in total";
+      itemLi.textContent = itemText;
+      if (o.status === "open" && (it.user_id === myUserId || myRole === "Owner" || myRole === "Admin")) {
+        const removeBtn = document.createElement("button");
+        removeBtn.type = "button"; removeBtn.textContent = "Remove";
+        removeBtn.addEventListener("click", async () => {
+          setText("group-order-list-status", "Removing item…");
+          await withBusy(removeBtn, "Removing…", async () => {
+            const { error } = await callBoardProxy({ action: "remove-order-item", item_id: it.id });
+            setText("group-order-list-status", error ? "Could not remove the item: " + error.message : "Item removed.");
+            if (!error) await refresh();
+          });
+        });
+        itemLi.appendChild(removeBtn);
+      }
+      itemsUl.appendChild(itemLi);
+    }
+    li.appendChild(itemsUl);
+    // Add-item form — open to everyone (any active member,
+    // Observer included): an item is the orderer's own data.
+    if (o.status === "open" && !featureOff) {
+      const itemInput = document.createElement("input");
+      itemInput.type = "text";
+      itemInput.placeholder = "What do you want? e.g. Chicken rice";
+      const qtyInput = document.createElement("input");
+      qtyInput.type = "number"; qtyInput.min = "1"; qtyInput.max = "99"; qtyInput.value = "1";
+      const priceInput = document.createElement("input");
+      priceInput.type = "number"; priceInput.min = "0"; priceInput.step = "0.01"; priceInput.placeholder = "Price (optional)";
+      const prefsInput = document.createElement("input");
+      prefsInput.type = "text"; prefsInput.placeholder = "How you want it (optional)";
+      const subsInput = document.createElement("input");
+      subsInput.type = "text"; subsInput.placeholder = "Acceptable instead (optional)";
+      const limitInput = document.createElement("input");
+      limitInput.type = "number"; limitInput.min = "0"; limitInput.step = "0.01"; limitInput.placeholder = "Most I will pay in total (optional)";
+      const addBtn = document.createElement("button");
+      addBtn.type = "button"; addBtn.textContent = "Add to order";
+      addBtn.addEventListener("click", async () => {
+        const item = (itemInput.value || "").trim();
+        const quantity = parseInt(qtyInput.value || "1", 10);
+        const priceRaw = (priceInput.value || "").trim();
+        const preferences = (prefsInput.value || "").trim();
+        const substitutes = (subsInput.value || "").trim();
+        const limitRaw = (limitInput.value || "").trim();
+        if (!item) { setText("group-order-list-status", "Say what you want."); return; }
+        if (item.length > 200) { setText("group-order-list-status", "The item is at most 200 characters."); return; }
+        if (!Number.isInteger(quantity) || quantity < 1 || quantity > 99) { setText("group-order-list-status", "Quantity must be 1-99."); return; }
+        if (priceRaw && (isNaN(Number(priceRaw)) || Number(priceRaw) < 0)) { setText("group-order-list-status", "Price must be 0 or more."); return; }
+        if (preferences.length > 200) { setText("group-order-list-status", "Preferences are at most 200 characters."); return; }
+        if (substitutes.length > 200) { setText("group-order-list-status", "Substitutes are at most 200 characters."); return; }
+        if (limitRaw && (isNaN(Number(limitRaw)) || Number(limitRaw) < 0)) { setText("group-order-list-status", "The spending limit must be 0 or more."); return; }
+        setText("group-order-list-status", "Adding…");
+        await withBusy(addBtn, "Adding…", async () => {
+          const body = { action: "add-order-item", order_id: o.id, item, quantity };
+          if (priceRaw) body.price = Number(priceRaw);
+          if (preferences) body.preferences = preferences;
+          if (substitutes) body.substitutes = substitutes;
+          if (limitRaw) body.spending_limit = Number(limitRaw);
+          const { error } = await callBoardProxy(body);
+          setText("group-order-list-status", error ? "Could not add: " + error.message : "Added to the order.");
+          if (!error) await refresh();
+        });
+      });
+      li.appendChild(itemInput);
+      li.appendChild(qtyInput);
+      li.appendChild(priceInput);
+      li.appendChild(prefsInput);
+      li.appendChild(subsInput);
+      li.appendChild(limitInput);
+      li.appendChild(addBtn);
+    }
+    // Lifecycle buttons — the collector, or Owner/Admin.
+    if (canManage(o)) {
+      if (o.status === "open") {
+        const closeBtn = document.createElement("button");
+        closeBtn.type = "button"; closeBtn.textContent = "Close order — approve for purchase";
+        closeBtn.addEventListener("click", async () => { await doAction("close-group-order", o.id, closeBtn, "Closing order…", "Order closed — approved for purchase. Nothing is bought until you buy it."); });
+        li.appendChild(closeBtn);
+      }
+      if (o.status === "closed") {
+        const collectBtn = document.createElement("button");
+        collectBtn.type = "button"; collectBtn.textContent = "Mark collected";
+        collectBtn.addEventListener("click", async () => { await doAction("collect-group-order", o.id, collectBtn, "Marking collected…", "Order collected."); });
+        li.appendChild(collectBtn);
+      }
+      if (o.status === "collected") {
+        const settleBtn = document.createElement("button");
+        settleBtn.type = "button"; settleBtn.textContent = "Settle through expenses";
+        settleBtn.addEventListener("click", async () => { await doAction("settle-group-order", o.id, settleBtn, "Settling…", "Settled — one expense recorded, payer is the collector. See the settle-up in Expenses."); });
+        li.appendChild(settleBtn);
+      }
+      if (o.status === "open" || o.status === "closed") {
+        const cancelBtn = document.createElement("button");
+        cancelBtn.type = "button"; cancelBtn.textContent = "Cancel order";
+        cancelBtn.addEventListener("click", async () => { await doAction("cancel-group-order", o.id, cancelBtn, "Cancelling order…", "Order cancelled — its items stay as history."); });
+        li.appendChild(cancelBtn);
+      }
+    }
+    return li;
+  };
+  const myUl = document.getElementById("list-my-group-orders");
+  if (myUl) {
+    myUl.replaceChildren();
+    if (featureOff) {
+      const li = document.createElement("li");
+      li.textContent = FEATURE_OFF_TEXT;
+      myUl.appendChild(li);
+    } else if (ordersError) {
+      const li = document.createElement("li");
+      li.textContent = "Could not load orders: " + (ordersError.message || "unknown error");
+      myUl.appendChild(li);
+    } else {
+      const mine = (ordersData && ordersData.my_orders) || [];
+      if (mine.length === 0) {
+        const li = document.createElement("li");
+        li.textContent = "You collect no orders yet.";
+        myUl.appendChild(li);
+      } else {
+        for (const o of mine) myUl.appendChild(orderCard(o));
+      }
+    }
+  }
+  const allUl = document.getElementById("list-group-orders");
+  if (allUl) {
+    allUl.replaceChildren();
+    if (featureOff) {
+      const li = document.createElement("li");
+      li.textContent = FEATURE_OFF_TEXT;
+      allUl.appendChild(li);
+    } else if (ordersError) {
+      const li = document.createElement("li");
+      li.textContent = "Could not load orders: " + (ordersError.message || "unknown error");
+      allUl.appendChild(li);
+    } else {
+      const all = (ordersData && ordersData.orders) || [];
+      if (all.length === 0) {
+        const li = document.createElement("li");
+        li.textContent = "No orders yet — open one above.";
+        allUl.appendChild(li);
+      } else {
+        for (const o of all) allUl.appendChild(orderCard(o));
+      }
+    }
+  }
+}
+async function loadGroupOrders(seq) {
+  const ul = document.getElementById("list-my-group-orders");
+  if (!ul) return;
+  const user = await currentUser();
+  if (!user || !selectedGroupId) {
+    for (const id of ["list-my-group-orders", "list-group-orders"]) {
+      const el = document.getElementById(id);
+      if (!el) continue;
+      el.replaceChildren();
+      const li = document.createElement("li");
+      li.textContent = "Sign in and select a group to see group orders.";
+      el.appendChild(li);
+    }
+    return;
+  }
+  const myRole = (selectedMembership() || {}).role || null;
+  const { data: ordersData, error: ordersError } = await callBoardProxy({ action: "list-group-orders", group_id: selectedGroupId }).catch(() => ({ data: null, error: { message: "Board connection failed." }, status: 0 }));
+  if (seq !== undefined && seq !== loadSeq) return;
+  lastGroupOrdersData = ordersData;
+  lastGroupOrdersError = ordersError;
+  lastGroupOrdersRole = myRole;
+  lastGroupOrdersUserId = user.id;
+  renderGroupOrders(ordersData, ordersError, myRole, user.id);
+}
+// --- Gifts and surprises (V3): organise a gift or
+// surprise for someone in the group without them finding
+// out. The creator becomes the organiser — exactly one
+// organiser per gift. Lifecycle: draft (organiser only)
+// -> open (taking contributions) -> collected (bought) ->
+// given (revealed to the recipient — that IS the reveal)
+// -> settled (the expense is recorded). Cancel is allowed
+// from draft or open only — a collected gift cannot be
+// un-bought, a given gift cannot be un-given. Open,
+// collect, reveal, settle and cancel are the organiser's,
+// or Owner/Admin for any gift. Money is integer cents on
+// the server: contributions are as pledged; a second
+// contribution from the same person updates the first
+// (upsert — 201 on create, 200 on update); duplicate ideas
+// are a warning, not a refusal (idea_duplicate_count — how
+// many OTHER live contributions on the same gift already
+// suggested the same idea, normalised exact text).
+// Settlement is the expenses settle-up, NOT a second
+// payment system: ONE expense — payer = the organiser,
+// amount = the total contributed, currency = the gift
+// currency, split = by_item, one item per contributor.
+// The platform never adds GST or a service charge to a
+// gift. Privacy is server-enforced, never UI-only: the
+// recipient sees a gift ONLY once it is given or settled;
+// a cancelled gift is NEVER shown to its recipient; a
+// draft is visible to the organiser and Owner/Admin only.
+// This file renders ONLY what list-gifts returns — a gift
+// the server hides from the caller never reaches the PWA,
+// so the recipient sees nothing: no placeholder, no
+// "hidden gift" line, no count. The PWA must never add
+// client-side filtering that could leak by its absence.
+// The create form is writer-only (Observers never start
+// gifts), but the contribute form on an open gift is open
+// to everyone who can see the gift — a contribution is
+// the contributor's own data, and Observers can
+// contribute. The flag-off line and hidden form follow the
+// fair-effort/household lesson. Reads ONLY the shapes the
+// server returns: list-gifts {my_gifts, gifts, members},
+// each gift with contributions, total_contributed,
+// contributor_count, expense_live.
+function renderGifts(giftsData, giftsError, myRole, myUserId) {
+  const FEATURE_OFF_TEXT = "That feature is off for this group — enable it in Settings.";
+  const OBSERVER_TEXT = "Only group writers can start gifts.";
+  const featureOff = !!(loadedFlags && loadedFlags.gifts === false);
+  const isObserver = myRole === "Observer";
+  const createForm = document.getElementById("form-create-gift");
+  if (createForm) createForm.style.display = (featureOff || isObserver) ? "none" : "";
+  const createStatus = document.getElementById("gift-status");
+  if (createStatus) {
+    if (featureOff) createStatus.textContent = FEATURE_OFF_TEXT;
+    else if (isObserver) createStatus.textContent = OBSERVER_TEXT;
+    else if (createStatus.textContent === FEATURE_OFF_TEXT || createStatus.textContent === OBSERVER_TEXT) createStatus.textContent = "";
+  }
+  // Recipient picker — built from the members list
+  // list-gifts returns, excluding the caller (the
+  // organiser cannot gift themselves). If nobody else
+  // is in the group, one disabled line says so — never
+  // an empty select.
+  const recipientSelect = document.getElementById("gift-recipient");
+  if (recipientSelect) {
+    const prev = recipientSelect.value;
+    const members = (giftsData && giftsData.members) || [];
+    const eligible = members.filter((m) => m.id !== myUserId);
+    recipientSelect.replaceChildren();
+    if (eligible.length === 0) {
+      const opt = document.createElement("option");
+      opt.value = "";
+      opt.disabled = true;
+      opt.textContent = "No one else in this group yet";
+      recipientSelect.appendChild(opt);
+    } else {
+      for (const m of eligible) {
+        const opt = document.createElement("option");
+        opt.value = m.id;
+        opt.textContent = m.display_name || "someone";
+        recipientSelect.appendChild(opt);
+      }
+      if (prev && eligible.some((m) => m.id === prev)) recipientSelect.value = prev;
+    }
+  }
+  const giftMoney = (currency, n) => currency + " " + expenseMoney(n);
+  const canManage = (g) => g.organiser_id === myUserId || myRole === "Owner" || myRole === "Admin";
+  const refresh = async () => { await loadGifts(); await loadAll(); };
+  const doAction = async (action, giftId, btn, busyText, doneText) => {
+    setText("gift-list-status", busyText);
+    await withBusy(btn, busyText, async () => {
+      const { error } = await callBoardProxy({ action, gift_id: giftId });
+      setText("gift-list-status", error ? "Could not do that: " + error.message : doneText);
+      if (!error) await refresh();
+    });
+  };
+  // One gift card: header, contributions with duplicate
+  // warnings, the contribute form while open, and the
+  // lifecycle buttons for the organiser (or Owner/Admin).
+  const giftCard = (g) => {
+    const li = document.createElement("li");
+    const head = document.createElement("div");
+    let headText = "\u201c" + g.title + "\u201d — for " + (g.recipient_name || "someone") + " — " + g.status + " — " + giftMoney(g.currency, g.total_contributed);
+    if (g.target !== null && g.target !== undefined) headText += " of " + giftMoney(g.currency, g.target);
+    if (g.occasion) headText += " — " + g.occasion;
+    headText += " — organised by " + (g.organiser_name || "someone");
+    head.textContent = headText;
+    li.appendChild(head);
+    if (g.status === "settled") {
+      const settled = document.createElement("div");
+      settled.textContent = g.expense_live ? "Settled — see the expense in Expenses." : "Settled — the expense was removed, so the shares live outside the platform now.";
+      li.appendChild(settled);
+    }
+    const contribsUl = document.createElement("ul");
+    for (const c of (g.contributions || [])) {
+      const cLi = document.createElement("li");
+      let cText = (c.contributor_name || "someone") + ": " + giftMoney(g.currency, c.amount);
+      if (c.idea) cText += " — \u201c" + c.idea + "\u201d";
+      if (c.idea_duplicate_count > 0) cText += " (same idea as " + c.idea_duplicate_count + (c.idea_duplicate_count === 1 ? " other" : " others") + " — maybe pick something else)";
+      cLi.textContent = cText;
+      if (g.status === "open" && (c.contributor_id === myUserId || myRole === "Owner" || myRole === "Admin")) {
+        const removeBtn = document.createElement("button");
+        removeBtn.type = "button"; removeBtn.textContent = "Remove";
+        removeBtn.addEventListener("click", async () => {
+          setText("gift-list-status", "Removing contribution…");
+          await withBusy(removeBtn, "Removing…", async () => {
+            const { error } = await callBoardProxy({ action: "remove-contribution", contribution_id: c.id });
+            setText("gift-list-status", error ? "Could not remove the contribution: " + error.message : "Contribution removed.");
+            if (!error) await refresh();
+          });
+        });
+        cLi.appendChild(removeBtn);
+      }
+      contribsUl.appendChild(cLi);
+    }
+    li.appendChild(contribsUl);
+    // Contribute form — open to everyone who can see the
+    // gift (any active member, Observer included): a
+    // contribution is the contributor's own data. The
+    // recipient never sees this card at all — the server
+    // never returns their gift to them — so there is no
+    // "you cannot contribute to your own gift" line here.
+    if (g.status === "open" && !featureOff) {
+      const amountInput = document.createElement("input");
+      amountInput.type = "number"; amountInput.min = "0.01"; amountInput.step = "0.01"; amountInput.placeholder = "Amount e.g. 25.00";
+      const ideaInput = document.createElement("input");
+      ideaInput.type = "text"; ideaInput.placeholder = "Gift idea (optional) e.g. Bluetooth speaker";
+      const addBtn = document.createElement("button");
+      addBtn.type = "button"; addBtn.textContent = "Contribute";
+      addBtn.addEventListener("click", async () => {
+        const amountRaw = (amountInput.value || "").trim();
+        const idea = (ideaInput.value || "").trim();
+        if (!amountRaw || isNaN(Number(amountRaw)) || Number(amountRaw) <= 0) { setText("gift-list-status", "Pledge a positive amount."); return; }
+        if (idea.length > 200) { setText("gift-list-status", "The idea is at most 200 characters."); return; }
+        setText("gift-list-status", "Contributing…");
+        await withBusy(addBtn, "Contributing…", async () => {
+          const body = { action: "contribute-gift", gift_id: g.id, amount: Number(amountRaw) };
+          if (idea) body.idea = idea;
+          const { data: result, error } = await callBoardProxy(body);
+          if (error) { setText("gift-list-status", "Could not contribute: " + error.message); return; }
+          if (result && result.contribution && result.contribution.idea_duplicate_count > 0) {
+            setText("gift-list-status", "Contributed — note: " + result.contribution.idea_duplicate_count + (result.contribution.idea_duplicate_count === 1 ? " other person" : " other people") + " suggested the same idea.");
+          } else {
+            setText("gift-list-status", "Contributed.");
+          }
+          await refresh();
+        });
+      });
+      li.appendChild(amountInput);
+      li.appendChild(ideaInput);
+      li.appendChild(addBtn);
+    }
+    // Lifecycle buttons — the organiser, or Owner/Admin.
+    if (canManage(g)) {
+      if (g.status === "draft") {
+        const openBtn = document.createElement("button");
+        openBtn.type = "button"; openBtn.textContent = "Open for contributions";
+        openBtn.addEventListener("click", async () => { await doAction("open-gift", g.id, openBtn, "Opening gift…", "Gift open — everyone except the recipient can contribute now."); });
+        li.appendChild(openBtn);
+      }
+      if (g.status === "open") {
+        const collectBtn = document.createElement("button");
+        collectBtn.type = "button"; collectBtn.textContent = "Mark collected — bought";
+        collectBtn.addEventListener("click", async () => { await doAction("collect-gift", g.id, collectBtn, "Marking collected…", "Gift collected — bought."); });
+        li.appendChild(collectBtn);
+      }
+      if (g.status === "collected") {
+        const revealBtn = document.createElement("button");
+        revealBtn.type = "button"; revealBtn.textContent = "Reveal — give the gift";
+        revealBtn.addEventListener("click", async () => { await doAction("reveal-gift", g.id, revealBtn, "Revealing gift…", "Gift revealed — the recipient can see it now."); });
+        li.appendChild(revealBtn);
+      }
+      if (g.status === "given") {
+        const settleBtn = document.createElement("button");
+        settleBtn.type = "button"; settleBtn.textContent = "Settle through expenses";
+        settleBtn.addEventListener("click", async () => { await doAction("settle-gift", g.id, settleBtn, "Settling…", "Settled — one expense recorded, payer is the organiser. See the settle-up in Expenses."); });
+        li.appendChild(settleBtn);
+      }
+      if (g.status === "draft" || g.status === "open") {
+        const cancelBtn = document.createElement("button");
+        cancelBtn.type = "button"; cancelBtn.textContent = "Cancel gift";
+        cancelBtn.addEventListener("click", async () => { await doAction("cancel-gift", g.id, cancelBtn, "Cancelling gift…", "Gift cancelled — its contributions stay as history."); });
+        li.appendChild(cancelBtn);
+      }
+    }
+    return li;
+  };
+  const myUl = document.getElementById("list-my-gifts");
+  if (myUl) {
+    myUl.replaceChildren();
+    if (featureOff) {
+      const li = document.createElement("li");
+      li.textContent = FEATURE_OFF_TEXT;
+      myUl.appendChild(li);
+    } else if (giftsError) {
+      const li = document.createElement("li");
+      li.textContent = "Could not load gifts: " + (giftsError.message || "unknown error");
+      myUl.appendChild(li);
+    } else {
+      const mine = (giftsData && giftsData.my_gifts) || [];
+      if (mine.length === 0) {
+        const li = document.createElement("li");
+        li.textContent = "You organise no gifts yet.";
+        myUl.appendChild(li);
+      } else {
+        for (const g of mine) myUl.appendChild(giftCard(g));
+      }
+    }
+  }
+  const allUl = document.getElementById("list-gifts");
+  if (allUl) {
+    allUl.replaceChildren();
+    if (featureOff) {
+      const li = document.createElement("li");
+      li.textContent = FEATURE_OFF_TEXT;
+      allUl.appendChild(li);
+    } else if (giftsError) {
+      const li = document.createElement("li");
+      li.textContent = "Could not load gifts: " + (giftsError.message || "unknown error");
+      allUl.appendChild(li);
+    } else {
+      const all = (giftsData && giftsData.gifts) || [];
+      if (all.length === 0) {
+        const li = document.createElement("li");
+        li.textContent = "No gifts yet — start one above.";
+        allUl.appendChild(li);
+      } else {
+        for (const g of all) allUl.appendChild(giftCard(g));
+      }
+    }
+  }
+}
+async function loadGifts(seq) {
+  const ul = document.getElementById("list-my-gifts");
+  if (!ul) return;
+  const user = await currentUser();
+  if (!user || !selectedGroupId) {
+    for (const id of ["list-my-gifts", "list-gifts"]) {
+      const el = document.getElementById(id);
+      if (!el) continue;
+      el.replaceChildren();
+      const li = document.createElement("li");
+      li.textContent = "Sign in and select a group to see gifts.";
+      el.appendChild(li);
+    }
+    return;
+  }
+  const myRole = (selectedMembership() || {}).role || null;
+  const { data: giftsData, error: giftsError } = await callBoardProxy({ action: "list-gifts", group_id: selectedGroupId }).catch(() => ({ data: null, error: { message: "Board connection failed." }, status: 0 }));
+  if (seq !== undefined && seq !== loadSeq) return;
+  lastGiftsData = giftsData;
+  lastGiftsError = giftsError;
+  lastGiftsRole = myRole;
+  lastGiftsUserId = user.id;
+  renderGifts(giftsData, giftsError, myRole, user.id);
+}
+// --- Mutual introductions (V3): one member proposes
+// introducing two OTHER members to each other — the
+// introduction happens ONLY after BOTH of them agree.
+// Sequential consent: person_a is asked first (they see
+// person_b's name, the proposer and the note); if
+// person_a declines, person_b never learns anything;
+// if person_a accepts, person_b is asked; if person_b
+// declines, the introduction ends quietly; only when
+// both accept does the status become introduced — and
+// only then do both sides see each other's name. That
+// IS the introduction; contact happens outside the
+// platform. A decline ends it quietly: the platform
+// never announces it — if person_a declines, person_b
+// never saw the proposal at all; if person_b declines,
+// person_a sees only that it "didn't go ahead" (status
+// declined, no decliner named, no reason). Honest
+// limit: with only two parties, the side that accepted
+// can infer the other side declined — the platform
+// never says so, but it cannot prevent the inference.
+// The proposer (or Owner/Admin) can cancel while
+// pending. The propose form is writer-only (Observers
+// never propose), but the Accept/Decline buttons on a
+// pending introduction are open to the side being
+// asked whatever their role — accepting is the side's
+// own consent, and an Observer can be a side. Privacy
+// is server-enforced, never UI-only: the PWA renders
+// ONLY what list-introductions returns — an
+// introduction person_b must not see yet never reaches
+// the PWA, so they see nothing: no placeholder, no
+// "hidden introduction" line, no count. The PWA must
+// never add client-side filtering that could leak by
+// its absence. The two person pickers are built from
+// the members list list-introductions returns, excluding
+// the caller (the proposer is neither side); the two
+// picks must differ. If fewer than two other members
+// are in the group, each select carries one disabled
+// line saying so — never an empty select. Reads ONLY
+// the shapes the server returns: list-introductions
+// {my_introductions, introductions, members}, each
+// introduction with proposer/person_a/person_b names,
+// note, status, accepted_a, accepted_b.
+function renderIntroductions(introData, introError, myRole, myUserId) {
+  const FEATURE_OFF_TEXT = "That feature is off for this group — enable it in Settings.";
+  const OBSERVER_TEXT = "Only group writers can propose introductions.";
+  const featureOff = !!(loadedFlags && loadedFlags.introductions === false);
+  const isObserver = myRole === "Observer";
+  const proposeForm = document.getElementById("form-propose-introduction");
+  if (proposeForm) proposeForm.style.display = (featureOff || isObserver) ? "none" : "";
+  const proposeStatus = document.getElementById("introduction-status");
+  if (proposeStatus) {
+    if (featureOff) proposeStatus.textContent = FEATURE_OFF_TEXT;
+    else if (isObserver) proposeStatus.textContent = OBSERVER_TEXT;
+    else if (proposeStatus.textContent === FEATURE_OFF_TEXT || proposeStatus.textContent === OBSERVER_TEXT) proposeStatus.textContent = "";
+  }
+  // Person pickers — built from the members list
+  // list-introductions returns, excluding the caller
+  // (the proposer is neither side). If fewer than two
+  // other members are in the group, each select carries
+  // one disabled line saying so — never an empty select.
+  const members = (introData && introData.members) || [];
+  const eligible = members.filter((m) => m.id !== myUserId);
+  for (const selectId of ["intro-person-a", "intro-person-b"]) {
+    const select = document.getElementById(selectId);
+    if (!select) continue;
+    const prev = select.value;
+    select.replaceChildren();
+    if (eligible.length < 2) {
+      const opt = document.createElement("option");
+      opt.value = "";
+      opt.disabled = true;
+      opt.textContent = "Not enough people in this group yet";
+      select.appendChild(opt);
+    } else {
+      for (const m of eligible) {
+        const opt = document.createElement("option");
+        opt.value = m.id;
+        opt.textContent = m.display_name || "someone";
+        select.appendChild(opt);
+      }
+      if (prev && eligible.some((m) => m.id === prev)) select.value = prev;
+    }
+  }
+  const canCancel = (it) => it.proposer_id === myUserId || myRole === "Owner" || myRole === "Admin";
+  const refresh = async () => { await loadIntroductions(); await loadAll(); };
+  const doAction = async (action, introId, btn, busyText, doneText) => {
+    setText("introduction-list-status", busyText);
+    await withBusy(btn, busyText, async () => {
+      const { error } = await callBoardProxy({ action, introduction_id: introId });
+      setText("introduction-list-status", error ? "Could not do that: " + error.message : doneText);
+      if (!error) await refresh();
+    });
+  };
+  // One introduction card: who proposed whom, the note, the
+  // status, and the buttons for the side being asked (or the
+  // proposer/Admin, to cancel). The two accepted flags decide
+  // who is being asked: person_a while !accepted_a, person_b
+  // once accepted_a and !accepted_b.
+  const introCard = (it) => {
+    const li = document.createElement("li");
+    const head = document.createElement("div");
+    let headText = (it.proposer_name || "someone") + " proposed introducing " + (it.person_a_name || "someone") + " and " + (it.person_b_name || "someone") + " — " + it.status;
+    if (it.note) headText += " — \u201c" + it.note + "\u201d";
+    head.textContent = headText;
+    li.appendChild(head);
+    if (it.status === "introduced") {
+      const done = document.createElement("div");
+      done.textContent = "Introduced — you can contact each other outside the platform.";
+      li.appendChild(done);
+    }
+    if (it.status === "declined") {
+      const gone = document.createElement("div");
+      gone.textContent = "Didn't go ahead.";
+      li.appendChild(gone);
+    }
+    if (it.status === "cancelled") {
+      const gone = document.createElement("div");
+      gone.textContent = "Cancelled.";
+      li.appendChild(gone);
+    }
+    if (it.status === "pending" && !featureOff) {
+      const askedA = it.person_a_id === myUserId && !it.accepted_a;
+      const askedB = it.person_b_id === myUserId && it.accepted_a && !it.accepted_b;
+      if (askedA || askedB) {
+        const who = askedA ? it.person_b_name : it.person_a_name;
+        const ask = document.createElement("div");
+        ask.textContent = "You are being asked: would you like to meet " + (who || "them") + "?";
+        li.appendChild(ask);
+        const acceptBtn = document.createElement("button");
+        acceptBtn.type = "button"; acceptBtn.textContent = "Accept";
+        acceptBtn.addEventListener("click", async () => { await doAction("accept-introduction", it.id, acceptBtn, "Accepting…", "Accepted."); });
+        li.appendChild(acceptBtn);
+        const declineBtn = document.createElement("button");
+        declineBtn.type = "button"; declineBtn.textContent = "Decline";
+        declineBtn.addEventListener("click", async () => { await doAction("decline-introduction", it.id, declineBtn, "Declining…", "Declined — quietly, no reason given."); });
+        li.appendChild(declineBtn);
+      }
+      if (canCancel(it)) {
+        const cancelBtn = document.createElement("button");
+        cancelBtn.type = "button"; cancelBtn.textContent = "Cancel introduction";
+        cancelBtn.addEventListener("click", async () => { await doAction("cancel-introduction", it.id, cancelBtn, "Cancelling…", "Introduction cancelled."); });
+        li.appendChild(cancelBtn);
+      }
+    }
+    return li;
+  };
+  const myUl = document.getElementById("list-my-introductions");
+  if (myUl) {
+    myUl.replaceChildren();
+    if (featureOff) {
+      const li = document.createElement("li");
+      li.textContent = FEATURE_OFF_TEXT;
+      myUl.appendChild(li);
+    } else if (introError) {
+      const li = document.createElement("li");
+      li.textContent = "Could not load introductions: " + (introError.message || "unknown error");
+      myUl.appendChild(li);
+    } else {
+      const mine = (introData && introData.my_introductions) || [];
+      if (mine.length === 0) {
+        const li = document.createElement("li");
+        li.textContent = "You proposed no introductions yet.";
+        myUl.appendChild(li);
+      } else {
+        for (const it of mine) myUl.appendChild(introCard(it));
+      }
+    }
+  }
+  const allUl = document.getElementById("list-introductions");
+  if (allUl) {
+    allUl.replaceChildren();
+    if (featureOff) {
+      const li = document.createElement("li");
+      li.textContent = FEATURE_OFF_TEXT;
+      allUl.appendChild(li);
+    } else if (introError) {
+      const li = document.createElement("li");
+      li.textContent = "Could not load introductions: " + (introError.message || "unknown error");
+      allUl.appendChild(li);
+    } else {
+      const all = (introData && introData.introductions) || [];
+      if (all.length === 0) {
+        const li = document.createElement("li");
+        li.textContent = "No introductions yet — propose one above.";
+        allUl.appendChild(li);
+      } else {
+        for (const it of all) allUl.appendChild(introCard(it));
+      }
+    }
+  }
+}
+async function loadIntroductions(seq) {
+  const ul = document.getElementById("list-my-introductions");
+  if (!ul) return;
+  const user = await currentUser();
+  if (!user || !selectedGroupId) {
+    for (const id of ["list-my-introductions", "list-introductions"]) {
+      const el = document.getElementById(id);
+      if (!el) continue;
+      el.replaceChildren();
+      const li = document.createElement("li");
+      li.textContent = "Sign in and select a group to see introductions.";
+      el.appendChild(li);
+    }
+    return;
+  }
+  const myRole = (selectedMembership() || {}).role || null;
+  const { data: introData, error: introError } = await callBoardProxy({ action: "list-introductions", group_id: selectedGroupId }).catch(() => ({ data: null, error: { message: "Board connection failed." }, status: 0 }));
+  if (seq !== undefined && seq !== loadSeq) return;
+  lastIntroductionsData = introData;
+  lastIntroductionsError = introError;
+  lastIntroductionsRole = myRole;
+  lastIntroductionsUserId = user.id;
+  renderIntroductions(introData, introError, myRole, user.id);
 }
 // --- My availability (Free/busy answers go stale, §11 V2): my own
 // free/busy rows for the selected group, most recently answered
@@ -7127,6 +8955,42 @@ async function loadAllInner() {
   // Help matching (V3): my offers, my requests with their
   // match counts, and the requests my offers match.
   await loadHelpMatching(mySeq);
+  // Shared errands (V3): my errands with matching counts,
+  // the matching errands from others, my runs and the runs
+  // covering my errands, and my fulfilled errands.
+  await loadSharedErrands(mySeq);
+  // Carpooling (V3): my trips with matching counts and seat
+  // requests, the trips matching mine, and other members'
+  // trips with my own request on each.
+  await loadCarpooling(mySeq);
+  // Borrowing (V3): my offered items with matching counts
+  // and the requests on them, the items I can borrow, and
+  // my own borrow requests with their loan state.
+  await loadBorrowing(mySeq);
+  // Shared things (V3): my registered things with their
+  // upcoming bookings, the things I can book, my own
+  // bookings, and the group calendar.
+  await loadSharedThings(mySeq);
+  // Group orders (V3): the orders I collect and every
+  // order in the group, each with its items, per-person
+  // totals, the delivery-fee share, and its state.
+  await loadGroupOrders(mySeq);
+  // Gifts and surprises (V3): the gifts I organise and
+  // every gift I may see, each with its contributions,
+  // the running total, and the members list for the
+  // recipient picker. The server already hides gifts
+  // the caller must not see — the PWA renders only
+  // what list-gifts returns.
+  await loadGifts(mySeq);
+  // Mutual introductions (V3): the introductions I
+  // proposed and every introduction I may see, each
+  // with the two people, the proposer, the note, the
+  // status and the two accepted flags, plus the
+  // members list for the two person pickers. The
+  // server already hides introductions the caller
+  // must not see yet — the PWA renders only what
+  // list-introductions returns.
+  await loadIntroductions(mySeq);
   // Free/busy answers go stale (§11 V2): my own availability rows
   // with their age, so a stale answer can be re-confirmed.
   await loadMyAvailability(mySeq);
@@ -7707,6 +9571,36 @@ async function loadAllInner() {
     // now the flags are known, or a fresh load with the flag
     // OFF would leave the forms visible until the next refresh.
     if (lastHelpMatchingData !== null || lastHelpMatchingError) renderHelpMatching(lastHelpMatchingData.offers, lastHelpMatchingData.requests, lastHelpMatchingError.offers, lastHelpMatchingError.requests, lastHelpMatchingRole, lastHelpMatchingUserId);
+    // Shared errands (V3): same fresh-load problem — re-render
+    // now the flags are known, or a fresh load with the flag
+    // OFF would leave the form visible until the next refresh.
+    if (lastSharedErrandsData !== null || lastSharedErrandsError) renderSharedErrands(lastSharedErrandsData.errands, lastSharedErrandsData.runs, lastSharedErrandsError.errands, lastSharedErrandsError.runs, lastSharedErrandsRole, lastSharedErrandsUserId);
+    // Carpooling (V3): same fresh-load problem — re-render
+    // now the flags are known, or a fresh load with the flag
+    // OFF would leave the form visible until the next refresh.
+    if (lastCarpoolingData !== null || lastCarpoolingError) renderCarpooling(lastCarpoolingData, lastCarpoolingError, lastCarpoolingRole, lastCarpoolingUserId);
+    // Borrowing (V3): same fresh-load problem — re-render
+    // now the flags are known, or a fresh load with the flag
+    // OFF would leave the form visible until the next refresh.
+    if (lastBorrowingItemsData !== null || lastBorrowingItemsError) renderBorrowing(lastBorrowingItemsData, lastBorrowingRequestsData, lastBorrowingItemsError, lastBorrowingRequestsError, lastBorrowingRole, lastBorrowingUserId);
+    // Shared things (V3): same fresh-load problem — re-render
+    // now the flags are known, or a fresh load with the flag
+    // OFF would leave the form visible until the next refresh.
+    if (lastSharedThingsData !== null || lastSharedThingsError) renderSharedThings(lastSharedThingsData, lastSharedThingBookingsData, lastSharedThingsError, lastSharedThingBookingsError, lastSharedThingsRole, lastSharedThingsUserId);
+    // Group orders (V3): same fresh-load problem — re-render
+    // now the flags are known, or a fresh load with the flag
+    // OFF would leave the form visible until the next refresh.
+    if (lastGroupOrdersData !== null || lastGroupOrdersError) renderGroupOrders(lastGroupOrdersData, lastGroupOrdersError, lastGroupOrdersRole, lastGroupOrdersUserId);
+    // Gifts and surprises (V3): same fresh-load problem —
+    // re-render now the flags are known, or a fresh load
+    // with the flag OFF would leave the form visible until
+    // the next refresh.
+    if (lastGiftsData !== null || lastGiftsError) renderGifts(lastGiftsData, lastGiftsError, lastGiftsRole, lastGiftsUserId);
+    // Mutual introductions (V3): same fresh-load problem —
+    // re-render now the flags are known, or a fresh load
+    // with the flag OFF would leave the form visible until
+    // the next refresh.
+    if (lastIntroductionsData !== null || lastIntroductionsError) renderIntroductions(lastIntroductionsData, lastIntroductionsError, lastIntroductionsRole, lastIntroductionsUserId);
     // Agree a backup plan in advance (§11 V2 fix pass): the
     // proposal detail renders before the flags load, so the Backup
     // plan section was last decided on the previous load's flags
@@ -9245,6 +11139,289 @@ document.getElementById("form-request-help").addEventListener("submit", async (e
   });
 });
 
+
+// Shared errands (V3): add an errand. Client-side validation
+// mirrors the server: item 1-200 chars, store 1-100 chars, the
+// spending limit is a dollar amount with at most 2 decimals
+// ($0.01-$10,000), substitutes at most 200 chars when given.
+document.getElementById("form-add-errand").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (!configured) { setText("errand-status", "Configure Supabase first."); return; }
+  const user = await currentUser();
+  if (!user || !selectedGroupId) { setText("errand-status", "Sign in and select a group first."); return; }
+  const item = (document.getElementById("errand-item").value || "").trim();
+  const store = (document.getElementById("errand-store").value || "").trim();
+  const limitRaw = (document.getElementById("errand-limit").value || "").trim();
+  const substitutes = (document.getElementById("errand-substitutes").value || "").trim();
+  if (!item) { setText("errand-status", "Say what you need."); return; }
+  if (item.length > 200) { setText("errand-status", "What you need is at most 200 characters."); return; }
+  if (!store) { setText("errand-status", "Say which store."); return; }
+  if (store.length > 100) { setText("errand-status", "The store is at most 100 characters."); return; }
+  if (!/^\d+(\.\d{1,2})?$/.test(limitRaw)) { setText("errand-status", "The spending limit is a dollar amount like 12.50."); return; }
+  const cents = Math.round(parseFloat(limitRaw) * 100);
+  if (cents < 1 || cents > 1000000) { setText("errand-status", "The spending limit is $0.01 to $10,000."); return; }
+  if (substitutes.length > 200) { setText("errand-status", "Substitutes are at most 200 characters."); return; }
+  const submitBtn = e.target.querySelector('button[type="submit"]');
+  setText("errand-status", "Adding errand…");
+  await withBusy(submitBtn, "Adding…", async () => {
+    const body = { action: "add-errand", group_id: selectedGroupId, item, store, spending_limit: limitRaw };
+    if (substitutes) body.substitutes = substitutes;
+    const { data: result, error } = await callBoardProxy(body);
+    if (error || !result || !result.errand) {
+      setText("errand-status", "Could not add errand: " + (error ? error.message : "unknown error"));
+      return;
+    }
+    document.getElementById("errand-item").value = "";
+    document.getElementById("errand-store").value = "";
+    document.getElementById("errand-limit").value = "";
+    document.getElementById("errand-substitutes").value = "";
+    setText("errand-status", "Errand added — \u201c" + result.errand.item + "\u201d at " + result.errand.store + ".");
+    await loadSharedErrands();
+    await loadAll();
+  });
+});
+
+
+// Carpooling (V3): offer a trip. Client-side validation mirrors
+// the server: destination 1-100 chars, seats a whole number 1-8,
+// departure a future time, arrival after departure when given,
+// pickup points 1-500 chars, detour note at most 200 chars when
+// given. datetime-local values parse as local time.
+document.getElementById("form-offer-trip").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (!configured) { setText("trip-status", "Configure Supabase first."); return; }
+  const user = await currentUser();
+  if (!user || !selectedGroupId) { setText("trip-status", "Sign in and select a group first."); return; }
+  const destination = (document.getElementById("trip-destination").value || "").trim();
+  const seatsRaw = (document.getElementById("trip-seats").value || "").trim();
+  const departureRaw = (document.getElementById("trip-departure").value || "").trim();
+  const arrivalRaw = (document.getElementById("trip-arrival").value || "").trim();
+  const pickupPoints = (document.getElementById("trip-pickup-points").value || "").trim();
+  const detourNote = (document.getElementById("trip-detour").value || "").trim();
+  if (!destination) { setText("trip-status", "Say where you are going."); return; }
+  if (destination.length > 100) { setText("trip-status", "The destination is at most 100 characters."); return; }
+  const seats = Number(seatsRaw);
+  if (!Number.isInteger(seats) || seats < 1 || seats > 8) { setText("trip-status", "Seats offered is a whole number, 1 to 8."); return; }
+  const depMs = Date.parse(departureRaw);
+  if (isNaN(depMs) || depMs <= Date.now()) { setText("trip-status", "Departure must be a future time."); return; }
+  let arrivalAt = null;
+  if (arrivalRaw) {
+    const arrMs = Date.parse(arrivalRaw);
+    if (isNaN(arrMs) || arrMs <= depMs) { setText("trip-status", "Arrival must be after departure."); return; }
+    arrivalAt = new Date(arrMs).toISOString();
+  }
+  if (!pickupPoints) { setText("trip-status", "Say where you can pick up."); return; }
+  if (pickupPoints.length > 500) { setText("trip-status", "Pickup points are at most 500 characters."); return; }
+  if (detourNote.length > 200) { setText("trip-status", "The detour note is at most 200 characters."); return; }
+  const submitBtn = e.target.querySelector('button[type="submit"]');
+  setText("trip-status", "Offering trip…");
+  await withBusy(submitBtn, "Offering…", async () => {
+    const body = { action: "offer-trip", group_id: selectedGroupId, destination, seats_total: seats, departure_at: new Date(depMs).toISOString(), pickup_points: pickupPoints };
+    if (arrivalAt) body.arrival_at = arrivalAt;
+    if (detourNote) body.detour_note = detourNote;
+    const { data: result, error } = await callBoardProxy(body);
+    if (error || !result || !result.trip) {
+      setText("trip-status", "Could not offer trip: " + (error ? error.message : "unknown error"));
+      return;
+    }
+    document.getElementById("trip-destination").value = "";
+    document.getElementById("trip-seats").value = "";
+    document.getElementById("trip-departure").value = "";
+    document.getElementById("trip-arrival").value = "";
+    document.getElementById("trip-pickup-points").value = "";
+    document.getElementById("trip-detour").value = "";
+    setText("trip-status", "Trip offered — \u201c" + result.trip.destination + "\u201d, " + result.trip.seats_free + " seats free.");
+    await loadCarpooling();
+    await loadAll();
+  });
+});
+
+
+// Borrowing (V3): offer an item to lend. Client-side
+// validation mirrors the server: item 1-100 chars,
+// condition at most 500 chars when given.
+document.getElementById("form-add-borrow-item").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (!configured) { setText("borrow-item-status", "Configure Supabase first."); return; }
+  const user = await currentUser();
+  if (!user || !selectedGroupId) { setText("borrow-item-status", "Sign in and select a group first."); return; }
+  const item = (document.getElementById("borrow-item").value || "").trim();
+  const condition = (document.getElementById("borrow-condition").value || "").trim();
+  if (!item) { setText("borrow-item-status", "Say what you are lending."); return; }
+  if (item.length > 100) { setText("borrow-item-status", "The item is at most 100 characters."); return; }
+  if (condition.length > 500) { setText("borrow-item-status", "The condition is at most 500 characters."); return; }
+  const submitBtn = e.target.querySelector('button[type="submit"]');
+  setText("borrow-item-status", "Offering item…");
+  await withBusy(submitBtn, "Offering…", async () => {
+    const body = { action: "add-borrow-item", group_id: selectedGroupId, item };
+    if (condition) body.condition = condition;
+    const { data: result, error } = await callBoardProxy(body);
+    if (error || !result || !result.item) {
+      setText("borrow-item-status", "Could not offer item: " + (error ? error.message : "unknown error"));
+      return;
+    }
+    document.getElementById("borrow-item").value = "";
+    document.getElementById("borrow-condition").value = "";
+    setText("borrow-item-status", "Item offered — \u201c" + result.item.item + "\u201d.");
+    await loadBorrowing();
+    await loadAll();
+  });
+});
+
+
+// Shared things (V3): register a shared thing. Client-side
+// validation mirrors the server: name 1-100 chars, notes at
+// most 500 chars when given.
+document.getElementById("form-add-shared-thing").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (!configured) { setText("shared-thing-status", "Configure Supabase first."); return; }
+  const user = await currentUser();
+  if (!user || !selectedGroupId) { setText("shared-thing-status", "Sign in and select a group first."); return; }
+  const name = (document.getElementById("shared-thing-name").value || "").trim();
+  const notes = (document.getElementById("shared-thing-notes").value || "").trim();
+  if (!name) { setText("shared-thing-status", "Say what the thing is."); return; }
+  if (name.length > 100) { setText("shared-thing-status", "The name is at most 100 characters."); return; }
+  if (notes.length > 500) { setText("shared-thing-status", "The notes are at most 500 characters."); return; }
+  const submitBtn = e.target.querySelector('button[type="submit"]');
+  setText("shared-thing-status", "Registering thing…");
+  await withBusy(submitBtn, "Registering…", async () => {
+    const body = { action: "add-shared-thing", group_id: selectedGroupId, name };
+    if (notes) body.notes = notes;
+    const { data: result, error } = await callBoardProxy(body);
+    if (error || !result || !result.thing) {
+      setText("shared-thing-status", "Could not register thing: " + (error ? error.message : "unknown error"));
+      return;
+    }
+    document.getElementById("shared-thing-name").value = "";
+    document.getElementById("shared-thing-notes").value = "";
+    setText("shared-thing-status", "Thing registered — \u201c" + result.thing.name + "\u201d.");
+    await loadSharedThings();
+    await loadAll();
+  });
+});
+
+
+// Group orders (V3): open a group order. Client-side
+// validation mirrors the server: title 1-200 chars, kind
+// takeaway | bulk, delivery fee 0 or more when given, note
+// at most 500 chars when given. Currency is SGD for now —
+// the server defaults it, and the PWA does not offer a
+// picker in v1.
+document.getElementById("form-create-group-order").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (!configured) { setText("group-order-status", "Configure Supabase first."); return; }
+  const user = await currentUser();
+  if (!user || !selectedGroupId) { setText("group-order-status", "Sign in and select a group first."); return; }
+  const title = (document.getElementById("group-order-title").value || "").trim();
+  const kind = document.getElementById("group-order-kind").value || "takeaway";
+  const feeRaw = (document.getElementById("group-order-fee").value || "").trim();
+  const note = (document.getElementById("group-order-note").value || "").trim();
+  if (!title) { setText("group-order-status", "Say what the order is."); return; }
+  if (title.length > 200) { setText("group-order-status", "The title is at most 200 characters."); return; }
+  if (kind !== "takeaway" && kind !== "bulk") { setText("group-order-status", "Kind must be takeaway or bulk buy."); return; }
+  if (feeRaw && (isNaN(Number(feeRaw)) || Number(feeRaw) < 0)) { setText("group-order-status", "The delivery fee must be 0 or more."); return; }
+  if (note.length > 500) { setText("group-order-status", "The note is at most 500 characters."); return; }
+  const submitBtn = e.target.querySelector('button[type="submit"]');
+  setText("group-order-status", "Opening order…");
+  await withBusy(submitBtn, "Opening…", async () => {
+    const body = { action: "create-group-order", group_id: selectedGroupId, title, kind };
+    if (feeRaw) body.delivery_fee = Number(feeRaw);
+    if (note) body.note = note;
+    const { data: result, error } = await callBoardProxy(body);
+    if (error || !result || !result.order) {
+      setText("group-order-status", "Could not open order: " + (error ? error.message : "unknown error"));
+      return;
+    }
+    document.getElementById("group-order-title").value = "";
+    document.getElementById("group-order-fee").value = "";
+    document.getElementById("group-order-note").value = "";
+    setText("group-order-status", "Order opened — \u201c" + result.order.title + "\u201d. You are the collector.");
+    await loadGroupOrders();
+    await loadAll();
+  });
+});
+
+
+// Gifts and surprises (V3): start a gift for a named
+// recipient. Client-side validation mirrors the server:
+// recipient must be a group member other than the caller
+// (the picker excludes the caller), title 1-200 chars,
+// occasion at most 100 chars when given, target positive
+// when given. Currency is SGD for now — the server
+// defaults it, and the PWA does not offer a picker in v1.
+document.getElementById("form-create-gift").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (!configured) { setText("gift-status", "Configure Supabase first."); return; }
+  const user = await currentUser();
+  if (!user || !selectedGroupId) { setText("gift-status", "Sign in and select a group first."); return; }
+  const recipientId = document.getElementById("gift-recipient").value || "";
+  const title = (document.getElementById("gift-title").value || "").trim();
+  const occasion = (document.getElementById("gift-occasion").value || "").trim();
+  const targetRaw = (document.getElementById("gift-target").value || "").trim();
+  if (!recipientId) { setText("gift-status", "Pick who the gift is for."); return; }
+  if (recipientId === user.id) { setText("gift-status", "The gift must be for someone else."); return; }
+  if (!title) { setText("gift-status", "Say what the gift is."); return; }
+  if (title.length > 200) { setText("gift-status", "The title is at most 200 characters."); return; }
+  if (occasion.length > 100) { setText("gift-status", "The occasion is at most 100 characters."); return; }
+  if (targetRaw && (isNaN(Number(targetRaw)) || Number(targetRaw) <= 0)) { setText("gift-status", "The target must be a positive amount."); return; }
+  const submitBtn = e.target.querySelector('button[type="submit"]');
+  setText("gift-status", "Starting gift…");
+  await withBusy(submitBtn, "Starting…", async () => {
+    const body = { action: "create-gift", group_id: selectedGroupId, recipient_id: recipientId, title };
+    if (occasion) body.occasion = occasion;
+    if (targetRaw) body.target = Number(targetRaw);
+    const { data: result, error } = await callBoardProxy(body);
+    if (error || !result || !result.gift) {
+      setText("gift-status", "Could not start gift: " + (error ? error.message : "unknown error"));
+      return;
+    }
+    document.getElementById("gift-title").value = "";
+    document.getElementById("gift-occasion").value = "";
+    document.getElementById("gift-target").value = "";
+    setText("gift-status", "Gift started — \u201c" + result.gift.title + "\u201d for " + (result.gift.recipient_name || "someone") + ". Only you can see it until you open it — the recipient never sees the plan.");
+    await loadGifts();
+    await loadAll();
+  });
+});
+
+
+// Mutual introductions (V3): propose introducing two other
+// members to each other. Client-side validation mirrors the
+// server: both people must be group members other than the
+// caller (the pickers exclude the caller), the two picks
+// must differ, the note is at most 200 chars when given.
+// The note input carries NO maxlength attribute (the T39
+// lesson — a maxlength silently truncates); the limit is
+// enforced here with a plain line.
+document.getElementById("form-propose-introduction").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (!configured) { setText("introduction-status", "Configure Supabase first."); return; }
+  const user = await currentUser();
+  if (!user || !selectedGroupId) { setText("introduction-status", "Sign in and select a group first."); return; }
+  const personAId = document.getElementById("intro-person-a").value || "";
+  const personBId = document.getElementById("intro-person-b").value || "";
+  const note = (document.getElementById("intro-note").value || "").trim();
+  if (!personAId || !personBId) { setText("introduction-status", "Pick two people to introduce."); return; }
+  if (personAId === user.id || personBId === user.id) { setText("introduction-status", "The introduction must be between two other members."); return; }
+  if (personAId === personBId) { setText("introduction-status", "Pick two different people."); return; }
+  if (note.length > 200) { setText("introduction-status", "The note is at most 200 characters."); return; }
+  const submitBtn = e.target.querySelector('button[type="submit"]');
+  setText("introduction-status", "Proposing introduction…");
+  await withBusy(submitBtn, "Proposing…", async () => {
+    const body = { action: "propose-introduction", group_id: selectedGroupId, person_a_id: personAId, person_b_id: personBId };
+    if (note) body.note = note;
+    const { data: result, error } = await callBoardProxy(body);
+    if (error || !result || !result.introduction) {
+      setText("introduction-status", "Could not propose introduction: " + (error ? error.message : "unknown error"));
+      return;
+    }
+    document.getElementById("intro-note").value = "";
+    setText("introduction-status", "Introduction proposed — " + (result.introduction.person_a_name || "someone") + " is asked first. If they say no, " + (result.introduction.person_b_name || "the second person") + " never learns anything.");
+    await loadIntroductions();
+    await loadAll();
+  });
+});
+
 // Memories/albums (V2): create a shared photo album for a group/event,
 // or save an edit loaded by an album row's Edit button. The form is
 // static HTML outside the rendered list, so a realtime refresh
@@ -10568,7 +12745,7 @@ document.getElementById("board-tag-filter").addEventListener("input", renderBoar
 // opens one at a time, in place, and closes the rest. Telegram is
 // not a tool — it always stays visible, between Webhooks and
 // Availability, so it is never in this list.
-const COMPOSER_TOOLS = ["create-proposal", "create-poll", "shared-lists", "expenses", "find-slots", "digest", "recurring", "tasks", "itineraries", "reminders", "holds", "short-notice", "shared-interests", "fair-effort", "household", "linked-swaps", "handovers", "help-matching", "memories", "webhooks", "availability", "my-availability", "chat", "transcript"];
+const COMPOSER_TOOLS = ["create-proposal", "create-poll", "shared-lists", "expenses", "find-slots", "digest", "recurring", "tasks", "itineraries", "reminders", "holds", "short-notice", "shared-interests", "fair-effort", "household", "linked-swaps", "handovers", "help-matching", "shared-errands", "carpooling", "borrowing", "shared-things", "group-orders", "gifts", "introductions", "memories", "webhooks", "availability", "my-availability", "chat", "transcript"];
 function setComposerTool(name) {
   for (const t of COMPOSER_TOOLS) {
     const el = document.getElementById("tool-" + t);

@@ -1,0 +1,30 @@
+-- 042_drop_posts_delete_policy.sql — Security residual from F1 HIGH (9 Nov 2026)
+--
+-- The F1 fix (migration 038) dropped the authenticated INSERT/UPDATE
+-- policies on posts, leaving only posts_select_members (SELECT) and
+-- posts_delete_own_or_admin (DELETE). The DELETE policy let an author
+-- (with board/write) hard-delete their own post, and a group admin
+-- hard-delete ANY post in the group, directly through PostgREST —
+-- bypassing the audit trail entirely (probe 9 Nov 2026: author DELETE
+-- own post -> 200, 1 row returned, row gone; admin DELETE of a
+-- member's post -> 200, 1 row returned, row gone; audit rows
+-- unchanged 1 -> 1). A deletion is visible as a disappearance, so
+-- the blast radius is smaller than the F1 confirm bypass — but it is
+-- the same class, and nothing legitimate uses it:
+--   - There is NO delete-post action anywhere (board-proxy writes
+--     posts only via service-role INSERT/UPDATE; conflict-check,
+--     compaction, board-signal only SELECT posts; MCP forwards to
+--     board-proxy; telegram-bridge/group-creation never touch posts).
+--   - The live PWA's single .from("posts") (app.js ~6927) is a
+--     SELECT for board loading; the PWA writes only through the
+--     proxy. No PWA change needed.
+--   - The proxy never deletes post rows at all: proposals are closed
+--     via reject (status change); groups are soft-deleted via
+--     delete-group (deleted_at). Dropping this policy removes the
+--     ONLY way a post row can disappear.
+-- Fix (user-approved route, 9 Nov 2026 — user chose DROP): drop the
+-- DELETE policy. RLS stays ON; posts_select_members (SELECT) is
+-- untouched. After this, pg_policies for posts shows SELECT only.
+-- No protocol change, no re-sign, no function deploy needed.
+
+drop policy if exists "posts_delete_own_or_admin" on public.posts;

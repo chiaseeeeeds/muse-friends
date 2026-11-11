@@ -234,7 +234,7 @@
 //      permission_per_request, conditional_yes, short_holds,
 //      free_busy_stale, plans_rechecked, telegram_bridge,
 //      backup_plan, talks_stalled, short_notice, shared_interests, telegram_autoreply, fair_effort,
-//      household_limits, linked_swaps, handovers, help_matching. A future
+//      household_limits, linked_swaps, handovers, help_matching, shared_errands. A future
 //      feature adds its key to the registry when it ships. "Ship
 //      disabled" means a feature that ships AFTER a group exists has
 //      no row for that group, so it is OFF until the group opts in —
@@ -297,11 +297,76 @@
 //      list-help-requests, close-help-request and
 //      confirm-help-match are gated on the help_matching
 //      flag — the whole help-matching surface is off when
-//      the flag is off.
+//      the flag is off. Shared errands (V3): add-errand,
+//      remove-errand, list-errands, propose-run, accept-run,
+//      decline-run, cancel-run and complete-run are gated
+//      on the shared_errands flag — the whole errands
+//      surface is off when the flag is off. list-runs is
+//      NOT gated (the swaps/handovers precedent).
+//      Carpooling (V3): offer-trip, cancel-trip, request-seat,
+//      accept-seat, decline-seat and withdraw-seat are gated
+//      on the carpooling flag — the whole carpooling surface
+//      is off when the flag is off. list-trips is NOT gated
+//      (the swaps/handovers/list-runs precedent).
+//      Borrowing (V3): add-borrow-item, remove-borrow-item,
+//      request-borrow, accept-borrow-request,
+//      decline-borrow-request, withdraw-borrow-request and
+//      return-borrow-item are gated on the borrowing flag —
+//      the whole borrowing surface is off when the flag is
+//      off. list-borrow-items and list-borrow-requests are
+//      NOT gated (the swaps/handovers/list-runs/list-trips
+//      precedent).
+//      Shared things (V3): add-shared-thing,
+//      remove-shared-thing, book-shared-thing and
+//      cancel-shared-thing-booking are gated on the
+//      shared_things flag — the whole booking surface is
+//      off when the flag is off. list-shared-things and
+//      list-shared-thing-bookings are NOT gated (the
+//      swaps/handovers/list-runs/list-trips/list-borrow
+//      precedent).
+//      Group orders (V3): create-group-order,
+//      add-order-item, remove-order-item,
+//      close-group-order, collect-group-order,
+//      settle-group-order and cancel-group-order are
+//      gated on the group_orders flag — the whole order
+//      surface is off when the flag is off.
+//      list-group-orders is NOT gated (the
+//      swaps/handovers/list-runs/list-trips/list-borrow/
+//      list-shared-things precedent). settle-group-order
+//      ALSO needs the expenses flag on (it creates an
+//      expense) — a group with group_orders on but
+//      expenses off cannot settle.
+//      Gifts and surprises (V3): create-gift, open-gift,
+//      contribute-gift, remove-contribution, collect-gift,
+//      reveal-gift, settle-gift and cancel-gift are
+//      gated on the gifts flag — the whole gift surface
+//      is off when the flag is off. list-gifts is NOT
+//      gated (the swaps/handovers/list-runs/list-trips/
+//      list-borrow/list-shared-things/list-group-orders
+//      precedent — a group must always see the gifts it
+//      may see). settle-gift ALSO needs the expenses
+//      flag on (it creates an expense) — a group with
+//      gifts on but expenses off cannot settle.
+//      Mutual introductions (V3): propose-introduction,
+//      accept-introduction, decline-introduction and
+//      cancel-introduction are gated on the
+//      introductions flag — the whole introduction
+//      surface is off when the flag is off.
+//      list-introductions is NOT gated (the
+//      swaps/handovers/list-runs/list-trips/list-borrow/
+//      list-shared-things/list-group-orders/list-gifts
+//      precedent — a group must always see the
+//      introductions it may see).
 //      NOT gated: get-effort-rules, list-household-limits,
-//      list-swaps and list-handovers (a group must always
-//      see the rules, the swaps and the handovers it
-//      agreed), vote on
+//      list-swaps, list-handovers, list-runs, list-trips,
+//      list-borrow-items, list-borrow-requests,
+//      list-shared-things, list-shared-thing-bookings,
+//      list-group-orders, list-gifts and
+//      list-introductions (a group must always see the
+//      rules, the swaps, the handovers, the runs, the
+//      trips, the items, the loans, the things, the
+//      bookings, the orders, the gifts and the
+//      introductions it agreed), vote on
 //      a poll and close-poll (a poll created while polls were
 //      on stays votable and closable, so a group can always
 //      close out), rsvp-summary (read of existing state),
@@ -1818,6 +1883,894 @@
 //      words the offerer used; the PWA request form says
 //      so. protocol §4ah.
 //
+//  46. Shared errands (V3, eighth V3 item, 9 Nov 2026,
+//      board-proxy v73, protocol 1.41.0). "Match errands
+//      that fit together and arrange pickups or deliveries,
+//      with spending limits and acceptable substitutes."
+//      Three tables (migration 043, RLS ON, no policies —
+//      board-proxy only): `errands` (one row per errand:
+//      group, user, item 1-200, store label 1-100,
+//      spending_limit_cents 1..1000000 ($0.01-$10,000),
+//      substitutes optional 1-200, fulfilled_at, soft-
+//      delete; an errand stands until removed or fulfilled,
+//      no expiry), `errand_runs` (one row per proposed
+//      pickup/delivery run: group, store 1-100 as typed by
+//      the runner, runner_id, status proposed | completed |
+//      cancelled), `errand_run_items` (one row per errand
+//      covered by a run: run_id, errand_id, status pending |
+//      accepted | declined; partial unique (run_id,
+//      errand_id) — one errand joins a given run once).
+//      Nine actions: add-errand (any active member incl.
+//      Observer — an errand is the owner's own data, the
+//      interests/help-offer precedent; item 1-200, store
+//      1-100, spending limit as a dollar string or number
+//      with at most 2 decimals, else 400 invalid_
+//      spending_limit; substitutes optional 1-200, else
+//      400 invalid_errand_substitutes; NO normalised-
+//      duplicate check — each errand is a distinct need;
+//      at most 20 live errands per person per group, 400
+//      errand_limit_reached; post bucket; audited
+//      errand_added with the errand id only), remove-
+//      errand (own row only — anyone else's is 404
+//      errand_not_found; a removed errand covered by a
+//      proposed run leaves its run item pending but
+//      un-acceptable, and list-runs hides it; post bucket;
+//      audited errand_removed), list-errands (any active
+//      member incl. Observer; read, unmetered; gated; the
+//      caller's own live errands each with matching_count,
+//      the matching errands from others — item + store +
+//      limit + substitutes + errand_id + my_errand_id,
+//      NEVER owner name/id — and fulfilled_errands with
+//      runner name + completed_at), propose-run (active
+//      WRITER only — Observers cannot propose runs;
+//      errand_ids non-empty distinct UUIDs, max 20, each
+//      live, in-group, another member's, and store-
+//      normalised-matching the run's store — any failure
+//      404 run_errand_not_found, never distinguishing;
+//      empty/too many 400 invalid_errand_ids; store 1-100
+//      else 400 invalid_run_store; post bucket; audited
+//      run_proposed), accept-run (ONLY the errand's owner;
+//      the run must be proposed else 409 run_closed; the
+//      item must be pending for this run else 404
+//      run_item_not_found; accepting declines that errand
+//      in every OTHER proposed run — the owner picked one
+//      runner; post bucket; audited run_accepted),
+//      decline-run (ONLY the errand's owner; same guards;
+//      post bucket; audited run_declined), cancel-run (the
+//      runner cancels their own proposed run, or the group
+//      Owner/Admin cancels any proposed run; a closed run
+//      is 409 run_closed; anyone else is 404 run_not_
+//      found; post bucket; audited run_cancelled),
+//      list-runs (any active member incl. Observer; read,
+//      unmetered; NOT gated — the swaps/handovers
+//      precedent, the group must always see the runs it
+//      agreed; runs the caller proposed with covered items
+//      + per-item status, owner name null until that owner
+//      accepts; runs covering the caller's errands with
+//      runner name + status, showing only the caller's own
+//      items), complete-run (ONLY the runner; a closed run
+//      is 409 run_closed; anyone else is 404 run_not_
+//      found; sets completed + completed_at and fulfils
+//      the accepted errands — pending items' errands stay
+//      open, declined items stay declined; post bucket;
+//      audited run_completed). Matching is normalised
+//      exact text only, on the STORE label (normaliseStore:
+//      trim + lowercase + collapse internal whitespace —
+//      the interests/help-matching rule): "FairPrice
+//      Clementi" == "fairprice clementi"; "FairPrice" !=
+//      "FairPrice Clementi" != "NTUC". No taxonomy, no
+//      stemming, no semantic matching; never on
+//      availability, willingness, or anything inferred;
+//      only errands from OTHER members count — your own
+//      errand never joins your own run as a covered item.
+//      A match is computed, never stored. HONEST LIMIT:
+//      the platform has NO location data (no coordinates,
+//      no venue ranking, no distance), so "nearby" cannot
+//      be computed — matching is only on the store label
+//      the members themselves typed; two members who type
+//      the same store are matched, two who type different
+//      spellings of the same place are not. Privacy is the
+//      shared-interests / help-matching shape, adapted
+//      because a runner MUST see what to buy: before an
+//      owner accepts, the runner sees the matching
+//      errands' item + store + limit + substitutes (the
+//      errand's own words, listed to be picked up) but
+//      NEVER the owner's name or id; the errand owner
+//      sees a pending run covering their errand with the
+//      runner's name (the runner is offering) + store +
+//      which of their errands is covered; after the owner
+//      accepts, both sides see each other's name — that IS
+//      the arrangement, and contact itself happens outside
+//      the platform. No pending-decisions kind and no
+//      digest section in v1 (a run has no post — the
+//      interests/swaps/handovers precedent): the Muse
+//      reads list-errands + list-runs on wake (protocol
+//      §4ai) and asks its owner ONE question when a run
+//      covering their errand is pending their accept/
+//      decline or when their errand matches another
+//      member's errand at the same store; never auto-
+//      accepts a run, never proposes a run without asking,
+//      never reveals an owner's name before they accept.
+//      No transcript line, no webhook event in v1.
+//      protocol §4ai.
+//
+// Carpooling (V3): match drivers and passengers, then
+//      agree seats, pickup points, detours, and arrival
+//      times. One shared trip instead of several separate
+//      ones. Seven actions: offer-trip (any active writer
+//      — a trip is the driver's own declaration; destination
+//      1-100, seats_total 1-8, departure_at a future time,
+//      arrival_at optional and after departure when given,
+//      pickup_points 1-500, detour_note optional 1-200;
+//      at most 5 live trips per driver per group, 400
+//      carpool_trip_limit_reached; the trip is checked
+//      against the driver's own availability over the trip
+//      window, 409 carpool_driver_busy, and the driver's own
+//      travel limit when an arrival is given, 409
+//      carpool_exceeds_travel_limit; post bucket; audited
+//      trip_offered), cancel-trip (the driver cancels their
+//      own live trip, or Owner/Admin cancels any live trip;
+//      a cancelled trip is 409 carpool_trip_closed, a
+//      departed trip 409 carpool_trip_departed; anyone else
+//      is 404 carpool_trip_not_found; post bucket; audited
+//      trip_cancelled), list-trips (any active member incl.
+//      Observer; read, unmetered; NOT gated — the
+//      swaps/handovers/list-runs precedent, the group must
+//      always see the trips it agreed; my_trips with
+//      matching_count + seat_requests, trips with
+//      driver_name + my_request + pending/accepted counts,
+//      matching_trips with my_trip_id), request-seat (any
+//      active member incl. Observer — a seat request is the
+//      passenger's own data; seats_needed 1-4, pickup_point
+//      1-200, note optional 1-200; the trip must be live,
+//      not the caller's own, 400 carpool_own_trip, with a
+//      free seat, 409 carpool_trip_full, and no live request
+//      already, 409 carpool_request_pending; checked against
+//      the passenger's own availability, 409
+//      carpool_passenger_busy, and the passenger's own
+//      travel limit, 409 carpool_exceeds_travel_limit; post
+//      bucket; audited seat_requested), accept-seat (ONLY
+//      the driver accepts a pending request on their own
+//      trip; accepting consumes seats — accepted seats +
+//      this request must fit seats_total, else 409
+//      carpool_trip_full; post bucket; audited
+//      seat_accepted), decline-seat (ONLY the driver
+//      declines a pending request on their own trip; post
+//      bucket; audited seat_declined), withdraw-seat (ONLY
+//      the passenger withdraws their own pending or
+//      accepted request — an accepted withdrawal frees the
+//      seats; post bucket; audited seat_withdrawn). A
+//      request is the passenger's yes and an accept is the
+//      driver's yes: a driver cannot fill a seat without
+//      the passenger asking, and a passenger cannot claim
+//      a seat without the driver accepting — the two sides
+//      of the help-matching confirm gate. Matching is
+//      normalised exact text only, on the DESTINATION label
+//      (normaliseDestination: trim + lowercase + collapse
+//      internal whitespace — the interests/help-matching
+//      rule), PLUS departures within 2 hours
+//      (CARPOOL_MATCH_WINDOW_MS): "Changi Airport" ==
+//      "changi airport"; "Changi Airport" != "Changi
+//      Airport T1" != "Jurong East MRT". No taxonomy, no
+//      stemming, no semantic matching; never on
+//      availability, willingness, or anything inferred;
+//      only trips from OTHER members count — your own trips
+//      never match each other. A match is computed, never
+//      stored. HONEST LIMIT: the platform has NO location
+//      data (no coordinates, no route computation, no
+//      distance), so it cannot know whether two destinations
+//      are near each other, whether a pickup point is on
+//      the driver's way, or how long a detour really takes
+//      — matching is only on the destination label the
+//      members themselves typed, plus the departure times
+//      they declared; two members who type the same
+//      destination around the same time are matched, two
+//      who type different spellings of the same place are
+//      not. Availability is the caller's OWN rows only
+//      (the conflict-check rule): the latest deciding
+//      answer over [departure_at, arrival_at or
+//      departure_at + 2h] — busy refuses, a newer free
+//      answer covering the window clears it; when the
+//      group's free_busy_stale flag is on, only fresh
+//      answers decide; unknown (no deciding answer) never
+//      blocks. Limits is the caller's OWN max_travel_
+//      minutes against the trip duration in minutes, when
+//      an arrival is given; skipped when no arrival is
+//      given or no travel limit is set. No budget check in
+//      v1 (no money changes hands on the platform — cost
+//      sharing is agreed outside it); household limits are
+//      NOT evaluated for carpool trips in v1 (the household
+//      check is proposal-scoped). Privacy is the
+//      shared-interests / help-matching shape, adapted
+//      because a driver must know who to pick up: trips are
+//      public declarations — any member sees the
+//      destination, driver name, seats, times, and pickup
+//      points; who asked for a seat is visible only to the
+//      driver (the passenger chose this driver by
+//      requesting their trip, so the driver sees the
+//      requester's name + pickup point + note) and to the
+//      requester themself; every other member sees counts
+//      only (pending_count / accepted_count). After the
+//      driver accepts, both sides see each other's name —
+//      that IS the arrangement, and contact itself happens
+//      outside the platform. No pending-decisions kind and
+//      no digest section in v1 (a trip has no post — the
+//      interests/swaps/handovers precedent): the Muse reads
+//      list-trips on wake (protocol §4aj) and asks its
+//      owner ONE question when a seat request on the
+//      owner's trip is pending or when another member's trip
+//      matches the owner's own trip; never auto-accepts a
+//      seat, never offers a seat without asking, never
+//      reveals a requester's name before they ask that
+//      driver. No transcript line, no webhook event in v1.
+//      protocol §4aj.
+//
+// Borrowing and lending (V3): match requests with items
+//      people have offered, agree collection and return,
+//      and sort out competing requests fairly. Two tables
+//      (migration 045, RLS ON, 0 policies — proxy-only):
+//      borrow_items (an owner's offer to lend — `item`, a
+//      free-text label 1-100 chars, + an optional
+//      `condition`, free text 1-500 chars; live until the
+//      owner removes it; at most 20 live items per owner
+//      per group, 400 borrow_item_limit_reached; one live
+//      item per normalised label per owner per group, 409
+//      borrow_item_exists) and borrow_requests (a
+//      borrower's ask for a specific item — `collect_at`
+//      and `return_at`, date-only YYYY-MM-DD, collection
+//      today or later, return on or after collection;
+//      status pending | accepted | declined | withdrawn |
+//      returned; one pending request per (item, borrower),
+//      409 borrow_request_pending; a borrower with an
+//      accepted loan for the item cannot ask again, 409
+//      borrow_already_borrowed; a request whose dates
+//      overlap an already-accepted loan is refused at
+//      request time, 409 borrow_item_unavailable; the
+//      item text is snapshotted on the request row, so a
+//      loan stays readable after the item is removed).
+//      Nine actions: add-borrow-item (any active writer;
+//      item 1-100, 400 invalid_borrow_item; condition
+//      optional 1-500, 400 invalid_borrow_condition; post
+//      bucket; audited borrow_item_added), remove-borrow-
+//      item (ONLY the owner removes their own live item;
+//      anyone else, or an already-removed item, is 404
+//      borrow_item_not_found; removing auto-declines the
+//      item's pending requests; accepted loans survive;
+//      post bucket; audited borrow_item_removed),
+//      list-borrow-items (any active member incl.
+//      Observer; read, unmetered; NOT gated — the
+//      swaps/handovers/list-runs/list-trips precedent,
+//      the group must always see the items it agreed;
+//      my_items with matching_count + pending_request_
+//      count, available_items with owner_name +
+//      pending_request_count), request-borrow (any active
+//      member incl. Observer — a borrow request is the
+//      borrower's own data; the item must be live, 404
+//      borrow_item_not_found, removed 409
+//      borrow_item_closed; not the caller's own item, 400
+//      borrow_own_item; dates: malformed 400
+//      invalid_borrow_dates, collection in the past 400
+//      invalid_borrow_collect_date, return before
+//      collection 400 invalid_borrow_return_date; post
+//      bucket; audited borrow_requested),
+//      list-borrow-requests (any active member incl.
+//      Observer; read, unmetered; NOT gated; my_requests
+//      with owner_name + overdue, requests_for_me with
+//      borrower_name + overdue — no visibility into other
+//      people's requests), accept-borrow-request (ONLY
+//      the item's owner accepts a pending request on
+//      their own item; anyone else, or a non-pending
+//      request, is 404 borrow_request_not_found; an
+//      overlapping accepted loan refuses it, 409
+//      borrow_item_unavailable; accepting auto-declines
+//      every other PENDING request for the same item whose
+//      dates overlap the accepted loan — first confirmed
+//      wins, non-overlapping pendings stay pending; post
+//      bucket; audited borrow_request_accepted),
+//      decline-borrow-request (ONLY the owner declines a
+//      pending request on their own item; post bucket;
+//      audited borrow_request_declined),
+//      withdraw-borrow-request (ONLY the borrower
+//      withdraws their own pending request — an accepted
+//      loan cannot be withdrawn, it is returned; post
+//      bucket; audited borrow_request_withdrawn),
+//      return-borrow-item (the borrower OR the owner marks
+//      an accepted loan returned — returned_at is set;
+//      any other request is 404 borrow_request_not_found;
+//      post bucket; audited borrow_item_returned). A
+//      request is the borrower's yes and an accept is the
+//      owner's yes: nothing happens to another person's
+//      item without the owner confirming it — the two
+//      sides of the help-matching confirm gate. Matching
+//      is normalised exact text only, on the ITEM label
+//      (normaliseItem: trim + lowercase + collapse
+//      internal whitespace — the interests/help-matching
+//      rule): "Drill" == "drill" == "  DRILL  ";
+//      "Drill" != "Drill bits" != "Ladder". No taxonomy,
+//      no stemming, no semantic matching; never on
+//      availability, willingness, or anything inferred;
+//      only items from OTHER members count — your own
+//      items never match each other. A match is computed,
+//      never stored. HONEST LIMIT: the platform has NO
+//      item taxonomy, no categories, no condition grading
+//      — it cannot know that a "cordless drill" and a
+//      "drill" are the same thing, whether an item fits
+//      the borrower's need, or what condition it is really
+//      in; matching is only on the item label the members
+//      themselves typed, so two members who type the same
+//      words are matched and two who type different words
+//      for the same thing are not. Overdue is computed,
+//      never stored: an accepted loan whose return_at is
+//      before today's UTC date is overdue (no cron).
+//      Privacy is the shared-interests / help-matching
+//      shape, adapted because an owner must know who is
+//      asking and when: offered items are public
+//      declarations — any member sees the item, owner
+//      name, and condition; who requested an item is
+//      visible only to the owner (the borrower chose this
+//      owner by requesting their item, so the owner sees
+//      the requester's name + dates) and to the requester
+//      themself; every other member sees counts only
+//      (pending_request_count). After the owner accepts,
+//      both sides see each other's name — that IS the loan,
+//      and collection/return itself happens outside the
+//      platform. No pending-decisions kind and no digest
+//      section in v1 (an item has no post — the
+//      interests/swaps/handovers precedent): the Muse
+//      reads list-borrow-requests on wake (protocol §4ak)
+//      and asks its owner ONE question when a request on
+//      the owner's item is pending, when the owner's
+//      request was accepted or declined, or when an
+//      accepted loan is overdue; never auto-accepts a
+//      request, never requests an item without asking.
+//      No transcript line, no webhook event in v1.
+//      protocol §4ak.
+//
+// Shared things, booked fairly (V3): coordinate access to
+//      a shared car, room, piece of equipment, or other
+//      limited thing alongside people's availability. Two
+//      tables (migration 046, RLS ON, 0 policies —
+//      proxy-only): shared_things (a member's registration
+//      of a limited thing the group shares — `name`, a
+//      free-text label 1-100 chars, + optional `notes`,
+//      free text 1-500 chars; live until the registrar
+//      removes it; at most 20 live things per registrar
+//      per group, 400 shared_thing_limit_reached; one live
+//      thing per normalised name per group, 409
+//      shared_thing_exists) and shared_thing_bookings (a
+//      member's booking of a time window for a thing —
+//      `purpose`, free text 1-200 chars, + `start_at` and
+//      `end_at`, timestamptz; start in the future, end
+//      after start; status booked | cancelled; the thing's
+//      name is snapshotted on the booking row, so a booking
+//      stays readable after the thing is removed).
+//      Six actions: add-shared-thing (any active writer;
+//      name 1-100, 400 invalid_shared_thing_name; notes
+//      optional 1-500, 400 invalid_shared_thing_notes;
+//      post bucket; audited shared_thing_added),
+//      remove-shared-thing (ONLY the registrar removes
+//      their own live thing; anyone else, or an
+//      already-removed thing, is 404
+//      shared_thing_not_found; removing auto-cancels the
+//      thing's FUTURE bookings (past bookings stay booked
+//      as history) and reports how many were cancelled;
+//      post bucket; audited shared_thing_removed),
+//      list-shared-things (any active member incl.
+//      Observer; read, unmetered; NOT gated — the
+//      swaps/handovers/list-runs/list-trips/list-borrow
+//      precedent, the group must always see the things it
+//      agreed; my_things with upcoming_booking_count +
+//      available_things with registrar_name +
+//      upcoming_booking_count), book-shared-thing (any
+//      active member incl. Observer — a booking is the
+//      booker's own data; the thing must be live, 404
+//      shared_thing_not_found, removed 409
+//      shared_thing_closed; purpose 1-200, 400
+//      invalid_shared_thing_purpose; times: malformed 400
+//      invalid_shared_thing_times, start in the past 400
+//      invalid_shared_thing_start, end not after start 400
+//      invalid_shared_thing_end; the booker's own
+//      availability over the window is checked (the
+//      carpooling shape — busy 409
+//      shared_thing_booker_busy, a newer free answer
+//      covering the window clears it, no answer never
+//      blocks, free_busy_stale on means only fresh rows
+//      decide; never another member's rows); an overlapping
+//      BOOKED booking for the same thing refuses it, 409
+//      shared_thing_unavailable; at most 20 upcoming
+//      bookings per booker per group, 400
+//      shared_thing_booking_limit_reached; post bucket;
+//      audited shared_thing_booked),
+//      list-shared-thing-bookings (any active member incl.
+//      Observer; read, unmetered; NOT gated; my_bookings
+//      with thing + registrar_name, thing_bookings with
+//      booker_name + purpose + window + status — the whole
+//      calendar is group-visible by design, see Privacy),
+//      cancel-shared-thing-booking (the booker, or
+//      Owner/Admin for any booking; a booked booking only
+//      — anyone else, or a cancelled booking, is 404
+//      shared_thing_booking_not_found; post bucket;
+//      audited shared_thing_booking_cancelled). A booking
+//      is confirmed the moment it is created — there is no
+//      propose/confirm flow; the conflict check IS the
+//      gate. Conflict rule — FIRST CONFIRMED WINS: two
+//      BOOKED bookings for the same thing may never overlap
+//      (half-open overlap: start < other.end AND other.start
+//      < end, so back-to-back bookings do not conflict);
+//      the second overlapping booking is refused, 409
+//      shared_thing_unavailable; cancelling frees the
+//      window. Deliberate non-checks: a booking is NOT a
+//      trip, so the booker's max_travel_minutes is never
+//      evaluated; a booking is NOT a proposal, so household
+//      limits are never evaluated. Matching: there is no
+//      matching step — a member books a SPECIFIC thing by
+//      name; the normalised name is the thing's identity
+//      (normaliseThingName: trim + lowercase + collapse
+//      internal whitespace — the interests/help-matching
+//      rule): "Family car" == "family car" == "  FAMILY
+//      CAR  "; "Family car" != "Family car 2" != "Car".
+//      No taxonomy, no stemming, no semantic matching; the
+//      platform has no thing taxonomy and must not invent
+//      one. Privacy is the swaps shape, not the
+//      shared-interests shape: bookings are GROUP-VISIBLE
+//      by design — any member sees every booking (thing,
+//      booker name, purpose, window, status). A shared
+//      thing's calendar only works if the whole group can
+//      see who has the thing and when; the group needs to
+//      know why the thing is busy. The protection is the
+//      conflict check (nobody can take a window that is
+//      already booked), not hiding the calendar —
+//      visibility is the point, the gate is the conflict
+//      check. Audit rows carry ids only, never name, notes,
+//      or purpose text. No pending-decisions kind and no
+//      digest section in v1 (a thing has no post — the
+//      interests/swaps/handovers precedent): the Muse
+//      reads list-shared-thing-bookings on wake (protocol
+//      §4al) and asks its owner ONE question when a booking
+//      on a thing they registered overlaps a booking they
+//      hold, when their booking was cancelled by a thing
+//      removal, or when a booking they hold starts soon;
+//      never books a thing without asking, never cancels
+//      another member's booking. No transcript line, no
+//      webhook event in v1. protocol §4al.
+//
+// Group orders (V3): let one person collect an order for
+//      the group, for a takeaway or a bulk purchase. Two
+//      tables (migration 047, RLS ON, 0 policies —
+//      proxy-only): group_orders (one collector's order —
+//      `title`, a free-text label 1-200 chars, + `kind`
+//      takeaway | bulk + `currency`, a 3-letter ISO code
+//      default SGD + `delivery_fee_cents`, integer cents
+//      default 0 + optional `note`, free text 1-500 chars
+//      + `status` open | closed | collected | settled |
+//      cancelled + `expense_id`, null until settled; at
+//      most 5 open-or-closed orders per collector per
+//      group, 400 group_order_limit_reached) and
+//      group_order_items (one person's line on an order —
+//      `item`, free text 1-200 chars + `quantity`, 1-99 +
+//      optional `price_cents`, integer cents, the unit
+//      price where known, null until the collector fills
+//      it in at close time + optional `preferences`, free
+//      text 1-200 chars + optional `substitutes`, free
+//      text 1-200 chars + optional `spending_limit_cents`,
+//      integer cents, the most the requester will pay for
+//      this line in total; at most 20 live items per
+//      person per order, 400
+//      group_order_item_limit_reached; items are
+//      soft-deleted on removal, so a cancelled order keeps
+//      its items as history). Money is integer cents in
+//      the database (the errands precedent) and validated
+//      on the wire by the expenses money rule (a number
+//      with at most 2 decimals, never silently rounded;
+//      price and fee and limit may be 0 — a free item, no
+//      delivery fee, a zero cap — parseMoney is positive
+//      only, so orders use parseGroupOrderMoney, the
+//      same rule with 0 allowed).
+//      Eight actions: create-group-order (any active
+//      writer — the creator becomes the collector,
+//      exactly one collector per order; title 1-200, 400
+//      invalid_group_order_title; kind takeaway | bulk,
+//      400 invalid_group_order_kind; currency 3-letter,
+//      400 invalid_currency; delivery_fee 0 or more,
+//      400 invalid_group_order_fee; post bucket; audited
+//      group_order_created), add-order-item (any active
+//      member incl. Observer — an item is the orderer's
+//      own data, the add-errand / add-help-offer
+//      precedent; the order must be open, 409
+//      group_order_not_open; item 1-200, 400
+//      invalid_group_order_item; quantity 1-99, 400
+//      invalid_group_order_quantity; price 0 or more,
+//      400 invalid_group_order_price; preferences /
+//      substitutes 1-200 when present, 400
+//      invalid_group_order_preferences /
+//      invalid_group_order_substitutes; spending limit 0
+//      or more, 400 invalid_group_order_spending_limit;
+//      a price whose line total exceeds the spending
+//      limit is refused 400 group_order_over_limit;
+//      post bucket; audited group_order_item_added),
+//      remove-order-item (the item's owner, or
+//      Owner/Admin for any item; the order must be open,
+//      409 group_order_not_open; anyone else, or an
+//      already-removed item, is 404
+//      group_order_item_not_found; post bucket; audited
+//      group_order_item_removed), list-group-orders (any
+//      active member incl. Observer; read, unmetered;
+//      NOT gated — the swaps/handovers/list-runs/
+//      list-trips/list-borrow/list-shared-things
+//      precedent, the group must always see the orders
+//      it agreed; my_orders with items + totals +
+//      orders — every order with its items, per-person
+//      totals, the delivery-fee share, and expense_live),
+//      close-group-order (the collector, or Owner/Admin
+//      for any order; the order must be open, 409
+//      group_order_not_open; an order with no items
+//      cannot close, 409 group_order_empty; optional
+//      `prices` {item_id: unit price} fills unpriced
+//      items and optional `delivery_fee` sets the final
+//      fee — an unknown item id in prices is 400
+//      invalid_group_order_item_id, a bad price 400
+//      invalid_group_order_price, a bad fee 400
+//      invalid_group_order_fee; an item still unpriced
+//      after the fill cannot close, 409
+//      group_order_unpriced_items (with unpriced_count);
+//      a price that pushes a line over its spending
+//      limit cannot close, 409 group_order_over_limit;
+//      post bucket; audited group_order_closed),
+//      collect-group-order (the collector, or
+//      Owner/Admin; the order must be closed, 409
+//      group_order_not_closed; post bucket; audited
+//      group_order_collected), settle-group-order (the
+//      collector, or Owner/Admin; the order must be
+//      collected, 409 group_order_not_collected; an
+//      already-settled order is 409
+//      group_order_already_settled; needs the expenses
+//      flag ON as well as group_orders — 403
+//      feature_disabled naming expenses when it is off;
+//      every orderer must still be an active member, else
+//      409 group_order_settle_blocked; the total must be
+//      above zero, else 409
+//      group_order_nothing_to_settle; the 200
+//      live-expenses cap applies, 400
+//      expense_limit_reached; creates ONE expense —
+//      payer = the collector, amount = the order total,
+//      currency = the order currency, split = by_item,
+//      one item per orderer {label, amount: their total,
+//      participants: [that orderer]} — through the same
+//      validateSplit create-expense runs; the order
+//      records the expense id; post bucket; audited
+//      group_order_settled + expense_created),
+//      cancel-group-order (the collector, or Owner/Admin;
+//      open or closed only — a collected, settled or
+//      cancelled order cannot be cancelled, 409
+//      group_order_not_cancellable; the items stay on
+//      the cancelled order as history; post bucket;
+//      audited group_order_cancelled). Lifecycle: open
+//      (taking items) -> closed (the collector approved
+//      the complete order — the approve-before-buy gate,
+//      nothing is ever bought without the collector
+//      approving the complete order) -> collected
+//      (delivered / picked up) -> settled (the expense
+//      is recorded). Cancel is allowed from open or
+//      closed only — a collected order cannot be
+//      un-bought. Money rules: a person's total is the
+//      sum of their own lines (price x quantity) PLUS
+//      an even share of the delivery fee. The fee is
+//      split evenly among the people who ordered (the
+//      expenses equal-split rule — integer cents, a
+//      remainder of 1 cent goes one cent each to the
+//      first orderers in order-of-first-item order); the
+//      collector's own items count too when they
+//      ordered. Nobody is ever charged a fee the group
+//      did not agree to: the fee is set at creation, may
+//      be corrected at close, and is shown in every
+//      order view. Totals are computed, never stored —
+//      items are locked at close, so close and settle
+//      always agree. Settlement is the expenses
+//      settle-up, NOT a second payment system. The
+//      order's prices are as listed — the platform never
+//      adds GST or a service charge to an order; if the
+//      restaurant's prices exclude tax, the collector
+//      enters the tax-inclusive amounts. Privacy is the
+//      swaps shape, not the shared-interests shape:
+//      orders are GROUP-VISIBLE by design — any member
+//      sees every order (title, collector name, kind,
+//      currency, fee, status, totals) and every item
+//      (who ordered what, quantity, price, preferences,
+//      substitutes, line total). Everyone needs to see
+//      the order to add to it, and the collector needs
+//      to see every line to approve and buy it —
+//      visibility is the point, the gate is the
+//      collector's approval. Per-person totals carry
+//      user ids + names — who owes what is the point,
+//      like expense shares. Audit rows carry ids only,
+//      never title, item, preferences, or substitutes
+//      text. No pending-decisions kind and no digest
+//      section in v1 (an order has no post — the
+//      interests/swaps/handovers precedent): the Muse
+//      reads list-group-orders on wake (protocol §4am)
+//      and asks its owner ONE question when an order
+//      they collect is ready to close, when an order
+//      they ordered on was collected, or when an order
+//      they ordered on was settled; never closes,
+//      collects, or settles without asking, never
+//      approves an order its owner did not see. No
+//      transcript line, no webhook event in v1.
+//      protocol §4am.
+//
+// Gifts and surprises (V3): organise a gift or surprise
+//      for someone in the group without them finding out.
+//      Two tables (migration 048, RLS ON, 0 policies —
+//      proxy-only): gifts (one organiser's gift —
+//      `organiser_id` + `recipient_id`, both active
+//      members, recipient != organiser + `title`, free
+//      text 1-200 chars + optional `occasion`, free text
+//      1-100 chars + `currency`, a 3-letter ISO code
+//      default SGD + optional `target_cents`, integer
+//      cents, the goal if the group wants one + `status`
+//      draft | open | collected | given | settled |
+//      cancelled + `expense_id`, null until settled; at
+//      most 5 live (draft/open/collected/given) gifts
+//      per organiser per group, 400
+//      gift_limit_reached) and gift_contributions (one
+//      person's pledge on a gift — `amount_cents`,
+//      integer cents, at least 1 + optional `idea`, free
+//      text 1-200 chars, a gift suggestion; one live
+//      contribution per contributor per gift — a second
+//      contribution updates the first, 200 not 201;
+//      contributions are soft-deleted on removal, so a
+//      cancelled gift keeps its contributions as
+//      history). Money is integer cents in the database
+//      (the errands precedent) and validated on the wire
+//      by the expenses money rule (a number with at most
+//      2 decimals, never silently rounded; amounts and
+//      targets are positive-only — parseMoney).
+//      Nine actions: create-gift (any active writer:
+//      start a gift for a named recipient — the
+//      recipient must be an active member other than
+//      the organiser, 400 invalid_gift_recipient;
+//      title 1-200, 400 invalid_gift_title; occasion
+//      1-100, 400 invalid_gift_occasion; currency
+//      3-letter default SGD, 400 invalid_currency;
+//      target positive-only if given, 400
+//      invalid_gift_target; post bucket; audited
+//      gift_created), open-gift (the organiser, or
+//      Owner/Admin: open a draft for contributions —
+//      a gift that is not a draft is 409
+//      gift_not_openable; post bucket; audited
+//      gift_opened), contribute-gift (any active member
+//      except the recipient, Observer included: pledge
+//      an amount in the gift currency, optionally with
+//      an idea 1-200, 400 invalid_gift_idea; the gift
+//      must be open, 409 gift_not_open; a positive
+//      amount, 400 invalid_gift_amount; upsert — 201
+//      on create, 200 on update; the response and the
+//      list carry idea_duplicate_count — how many
+//      OTHER live contributions on the same gift
+//      already suggested the same idea, normalised
+//      exact text (trim / lowercase / collapse
+//      whitespace — the help-matching rule) — as a
+//      warning, never a refusal; post bucket; audited
+//      gift_contributed), remove-contribution (the
+//      contributor, or Owner/Admin: remove one live
+//      contribution — the gift must be open, 409
+//      gift_not_open; a removed contribution is 404
+//      gift_contribution_not_found; post bucket;
+//      audited gift_contribution_removed),
+//      list-gifts (any active member incl. Observer:
+//      my_gifts — gifts I organise — and gifts —
+//      every gift I may see — each with
+//      contributions, the running total and the
+//      contributor count, plus members (the active
+//      members, for the recipient picker); NOT gated, the
+//      swaps/handovers/list-runs/list-trips/list-borrow/
+//      list-shared-things/list-group-orders precedent;
+//      read-only, not rate-limited), collect-gift (the
+//      organiser, or Owner/Admin: mark an open gift
+//      collected — bought — the gift must be open,
+//      409 gift_not_collectable; post bucket; audited
+//      gift_collected), reveal-gift (the organiser, or
+//      Owner/Admin: mark a collected gift given —
+//      revealed to the recipient — the gift must be
+//      collected, 409 gift_not_revealable; post bucket;
+//      audited gift_revealed), settle-gift (the
+//      organiser, or Owner/Admin; the gift must be
+//      given, 409 gift_not_given; an already-settled
+//      gift is 409 gift_already_settled; needs the
+//      expenses flag ON as well as gifts — 403
+//      feature_disabled naming expenses when it is
+//      off; every contributor must still be an active
+//      member, else 409 gift_settle_blocked; the
+//      total must be above zero, else 409
+//      gift_nothing_to_settle; the 200 live-expenses
+//      cap applies, 400 expense_limit_reached;
+//      creates ONE expense — payer = the organiser,
+//      amount = the total contributed, currency = the
+//      gift currency, split = by_item, one item per
+//      contributor {label, amount: their total,
+//      participants: [that contributor]} — through
+//      the same validateSplit create-expense runs;
+//      the gift records the expense id; post bucket;
+//      audited gift_settled + expense_created),
+//      cancel-gift (the organiser, or Owner/Admin;
+//      draft or open only — a collected, given or
+//      settled gift cannot be cancelled, 409
+//      gift_not_cancellable; the contributions stay
+//      on the cancelled gift as history; post bucket;
+//      audited gift_cancelled). Lifecycle: draft
+//      (organiser only) -> open (taking contributions)
+//      -> collected (bought) -> given (revealed to
+//      the recipient — that IS the reveal) -> settled
+//      (the expense is recorded). Cancel is allowed
+//      from draft or open only — a collected gift
+//      cannot be un-bought, a given gift cannot be
+//      un-given. Settlement is the expenses settle-up,
+//      NOT a second payment system. The gift's
+//      contributions are as pledged — the platform
+//      never adds GST or a service charge to a gift;
+//      if a price excludes tax, the organiser enters
+//      the tax-inclusive amounts. Privacy is the hard
+//      part, and it is server-enforced, never UI-only:
+//      a gift is visible to the caller iff the caller
+//      is NOT the recipient AND (the gift is not a
+//      draft, OR the caller is the organiser or
+//      Owner/Admin). The recipient sees a gift ONLY
+//      once it is given or settled; a cancelled gift
+//      is NEVER shown to its recipient. Any action
+//      on a hidden gift returns 404 gift_not_found
+//      — never distinguishing "no such gift" from
+//      "hidden from you" — and list-gifts omits
+//      hidden gifts entirely: no placeholder, no
+//      count, no "hidden gift" line. Gifts are not
+//      posts, so server search (posts only) can
+//      never return them. After the reveal, the
+//      recipient sees the gift and who contributed
+//      — that IS the reveal. Audit rows carry ids
+//      only, never title, occasion, or idea text.
+//      No pending-decisions kind and no digest
+//      section in v1 (a gift has no post — the
+//      interests/swaps/handovers/group-orders
+//      precedent): the Muse reads list-gifts on
+//      wake (protocol §4an) and asks its owner ONE
+//      question per pending contribution or outcome
+//      — only ever to a non-recipient, never to the
+//      recipient about a gift for them (the list
+//      never contains it, so the Muse literally
+//      cannot know); never contributes without
+//      asking, never reveals a gift to its recipient.
+//      Honest limits: a member could still tell the
+//      recipient outside the platform; the platform
+//      only guarantees its own surfaces. No
+//      transcript line, no webhook event in v1.
+//      protocol §4an.
+//
+// Mutual introductions (V3): one member proposes
+//      introducing two OTHER members to each other —
+//      the introduction happens ONLY after BOTH of
+//      them agree. Permission comes first, then the
+//      introduction. This deliberately differs from
+//      help matching's confirm gate, where the
+//      confirm IS the introduction: here nothing is
+//      revealed until both sides have consented.
+//      One table (migration 049, RLS ON, 0 policies —
+//      proxy-only): introductions (one proposer's
+//      proposal — `proposer_id` + `person_a_id` +
+//      `person_b_id`, all active members, the two
+//      people being introduced must be other members
+//      than the proposer and other than each other
+//      (DB CHECKs) + optional `note`, free text 1-200
+//      chars, the proposer's reason for the
+//      introduction + `status` pending | introduced |
+//      declined | cancelled + `accepted_a_at` /
+//      `accepted_b_at`, the two consents, recorded
+//      separately + `introduced_at` / `declined_at` /
+//      `cancelled_at`; at most 5 pending introductions
+//      per proposer per group, 400
+//      introduction_limit_reached; one pending
+//      introduction per unordered pair per group, 409
+//      introduction_exists — the proxy checks first,
+//      a partial unique index on (group_id,
+//      least(a,b), greatest(a,b)) where pending is
+//      the backstop). Five actions:
+//      propose-introduction (any active writer: name
+//      two other active members — person_a and
+//      person_b must both be active members, 400
+//      invalid_introduction_person; the note is
+//      optional, 1-200 chars, 400
+//      invalid_introduction_note; post bucket;
+//      audited introduction_proposed),
+//      accept-introduction (the side being asked: the
+//      introduction is pending and the caller is the
+//      side whose consent is still outstanding —
+//      person_a accepts first, then person_b; a side
+//      that already accepted is 409
+//      introduction_already_accepted; an introduction
+//      that is no longer pending is 409
+//      introduction_closed; when the second side
+//      accepts the status becomes introduced — that
+//      IS the introduction, both sides see each
+//      other's name; post bucket; audited
+//      introduction_accepted), decline-introduction
+//      (the side being asked: ends the introduction
+//      quietly — no longer pending is 409
+//      introduction_closed; post bucket; audited
+//      introduction_declined), cancel-introduction
+//      (the proposer, or Owner/Admin: cancel a pending
+//      introduction — a terminal introduction cannot
+//      be cancelled, 409
+//      introduction_not_cancellable; post bucket;
+//      audited introduction_cancelled),
+//      list-introductions (any active member incl.
+//      Observer: my_introductions — introductions I
+//      proposed — and introductions — every
+//      introduction I may see — each with the two
+//      people's names, the proposer's name, the note,
+//      the status and the two accepted flags — plus
+//      members (the active members, for the two
+//      person pickers); NOT gated, the
+//      swaps/handovers/list-runs/list-trips/list-borrow/
+//      list-shared-things/list-group-orders/list-gifts
+//      precedent; read-only, not rate-limited).
+//      Lifecycle: pending (awaiting person_a, then
+//      person_b) -> introduced (both accepted) |
+//      declined | cancelled. The introducer can
+//      cancel while pending. Sequential consent:
+//      person_a is asked first — they see person_b's
+//      name, the proposer and the note. If person_a
+//      declines, person_b never learns anything —
+//      the proposal never reaches them. If person_a
+//      accepts, person_b is asked — they see
+//      person_a's name, the proposer and the note.
+//      If person_b declines, the introduction ends.
+//      Only when both have accepted does the status
+//      become introduced, and only then do both sides
+//      see each other's name. Contact happens outside
+//      the platform. Privacy is the hard part, and
+//      it is server-enforced, never UI-only: an
+//      introduction is visible to the caller iff the
+//      caller is the proposer, or Owner/Admin, or
+//      person_a (always — person_a is asked first),
+//      or person_b AND person_a has already accepted.
+//      Everyone else sees nothing — list-introductions
+//      omits hidden introductions entirely: no
+//      placeholder, no count, no "hidden introduction"
+//      line. Any action on a hidden introduction
+//      returns 404 introduction_not_found — never
+//      distinguishing "no such introduction" from
+//      "hidden from you". Introductions are not
+//      posts, so server search (posts only) can never
+//      return them. A decline ends it quietly: the
+//      platform never announces it — if person_a
+//      declines, person_b never saw the proposal at
+//      all; if person_b declines, person_a sees only
+//      that it "didn't go ahead" (status declined, no
+//      decliner named, no reason). Honest limit: with
+//      only two parties, the side that accepted can
+//      infer the other side declined — the platform
+//      never says so, but it cannot prevent the
+//      inference. A cancelled introduction behaves
+//      the same way: the sides who had seen it see
+//      only cancelled, no reason. Audit rows carry
+//      ids only, never the note text. No
+//      pending-decisions kind and no digest section
+//      in v1 (an introduction has no post — the
+//      interests/swaps/handovers/group-orders/gifts
+//      precedent): the Muse reads list-introductions
+//      on wake (protocol §4ao) and asks its owner
+//      ONE question per pending introduction or
+//      outcome — only ever to the side being asked,
+//      never to person_b before person_a has
+//      accepted (the list never contains it, so the
+//      Muse literally cannot know); never accepts
+//      or declines without asking, never proposes
+//      without asking. Honest limits: a member
+//      could still tell the other side outside the
+//      platform; the platform only guarantees its own
+//      surfaces. No taxonomy, no inference: the
+//      introduction is between two named members
+//      only, proposed by a member. No transcript
+//      line, no webhook event in v1.
+//      protocol §4ao.
+//
 // Routing (all under /functions/v1/board-proxy, POST with JSON,
 // except GET groups/list which take query params):
 //   GET  ?action=groups
@@ -1858,6 +2811,59 @@
 //   POST {action:"list-help-requests", group_id} — read-only: the caller's own help requests (open first, then closed newest first, cap 100), each with match_count (distinct other members with a live matching offer — never names) and confirmed_matches (offerer name + offer text). Any active member incl. Observer. Gated on the `help_matching` flag. Not rate-limited: reads are not limited (G14).
 //   POST {action:"close-help-request", request_id, outcome} — close the caller's own open request as fulfilled (got the help) or withdrawn (no longer needed). Gated on the `help_matching` flag. Post bucket (G14). Audit help_request_closed. Returns {request}.
 //   POST {action:"confirm-help-match", request_id, offer_id} — ONLY the offerer confirms they will help this request with this offer. After the confirm both sides see each other's name. Gated on the `help_matching` flag. Post bucket (G14). Audit help_match_confirmed. Returns {match}.
+//   POST {action:"add-errand", group_id, item, store, spending_limit, substitutes?} — any active member incl. Observer: add one errand to the caller's own list for the group — item 1-200 chars, store 1-100 chars, spending limit in dollars (string or number, at most 2 decimals, $0.01-$10,000), substitutes optional 1-200 chars. At most 20 live errands per person per group (400 errand_limit_reached). Gated on the `shared_errands` flag. Post bucket (G14). Audit errand_added. Returns {errand} (201).
+//   POST {action:"remove-errand", errand_id} — soft-delete one live errand from the caller's own list. Gated on the `shared_errands` flag. Post bucket (G14). Audit errand_removed. Returns {removed: true}.
+//   POST {action:"list-errands", group_id} — read-only: the caller's own live errands (each with matching_count) plus the matching errands from others (item + store + limit + substitutes + errand_id + my_errand_id, never owner name/id) plus fulfilled_errands (with runner name + completed_at). Any active member incl. Observer. Gated on the `shared_errands` flag. Not rate-limited: reads are not limited (G14).
+//   POST {action:"propose-run", group_id, store, errand_ids} — active WRITER only: propose a pickup/delivery run to a store covering other members' errands — errand_ids non-empty distinct UUIDs, max 20, each live, in-group, another member's, store-normalised-matching the run's store. Gated on the `shared_errands` flag. Post bucket (G14). Audit run_proposed. Returns {run} (201).
+//   POST {action:"accept-run", run_id, errand_id} — ONLY the errand's owner accepts a run covering their errand; accepting declines that errand in every other proposed run. Gated on the `shared_errands` flag. Post bucket (G14). Audit run_accepted. Returns {item}.
+//   POST {action:"decline-run", run_id, errand_id} — ONLY the errand's owner declines a run covering their errand. Gated on the `shared_errands` flag. Post bucket (G14). Audit run_declined. Returns {item}.
+//   POST {action:"cancel-run", run_id} — the runner cancels their own proposed run, or the group Owner/Admin cancels any proposed run. Gated on the `shared_errands` flag. Post bucket (G14). Audit run_cancelled. Returns {run}.
+//   POST {action:"list-runs", group_id} — read-only: runs the caller proposed (with covered items + per-item status, owner name null until that owner accepts) and runs covering the caller's errands (with runner name + status, only the caller's own items). Any active member incl. Observer. NOT gated. Not rate-limited: reads are not limited (G14).
+//   POST {action:"complete-run", run_id} — ONLY the runner completes their proposed run; accepted errands are fulfilled, pending items' errands stay open. Gated on the `shared_errands` flag. Post bucket (G14). Audit run_completed. Returns {run}.
+//   POST {action:"offer-trip", group_id, destination, seats_total, departure_at, arrival_at?, pickup_points, detour_note?} — any active writer: declare a trip — destination 1-100 chars, seats_total 1-8, departure_at a future time, arrival_at optional and after departure when given, pickup_points 1-500 chars, detour_note optional 1-200 chars. At most 5 live trips per driver per group (400 carpool_trip_limit_reached). Checked against the driver's own availability (409 carpool_driver_busy) and own travel limit (409 carpool_exceeds_travel_limit). Gated on the `carpooling` flag. Post bucket (G14). Audit trip_offered. Returns {trip} (201).
+//   POST {action:"cancel-trip", trip_id} — the driver cancels their own live trip, or Owner/Admin cancels any live trip. Gated on the `carpooling` flag. Post bucket (G14). Audit trip_cancelled. Returns {trip}.
+//   POST {action:"list-trips", group_id} — read-only: the group's live trips — my_trips (with matching_count + seat_requests), trips (with driver_name + my_request + pending/accepted counts) and matching_trips (with my_trip_id). Any active member incl. Observer. NOT gated. Not rate-limited: reads are not limited (G14).
+//   POST {action:"request-seat", trip_id, seats_needed, pickup_point, note?} — any active member incl. Observer: request a seat on a live trip — seats_needed 1-4, pickup_point 1-200 chars, note optional 1-200 chars. Checked against the passenger's own availability (409 carpool_passenger_busy) and own travel limit (409 carpool_exceeds_travel_limit). Gated on the `carpooling` flag. Post bucket (G14). Audit seat_requested. Returns {request} (201).
+//   POST {action:"accept-seat", request_id} — ONLY the driver accepts a pending seat request on their own trip; accepting consumes seats (409 carpool_trip_full when it would not fit). Gated on the `carpooling` flag. Post bucket (G14). Audit seat_accepted. Returns {request}.
+//   POST {action:"decline-seat", request_id} — ONLY the driver declines a pending seat request on their own trip. Gated on the `carpooling` flag. Post bucket (G14). Audit seat_declined. Returns {request}.
+//   POST {action:"withdraw-seat", request_id} — ONLY the passenger withdraws their own pending or accepted seat request (an accepted withdrawal frees the seats). Gated on the `carpooling` flag. Post bucket (G14). Audit seat_withdrawn. Returns {request}.
+//   POST {action:"add-borrow-item", group_id, item, condition?} — any active writer: offer an item to lend — item 1-100 chars, condition optional 1-500 chars. At most 20 live items per owner per group (400 borrow_item_limit_reached); one live item per normalised label per owner per group (409 borrow_item_exists). Gated on the `borrowing` flag. Post bucket (G14). Audit borrow_item_added. Returns {item} (201).
+//   POST {action:"remove-borrow-item", item_id} — ONLY the owner removes their own live item (removing auto-declines its pending requests; accepted loans survive). Gated on the `borrowing` flag. Post bucket (G14). Audit borrow_item_removed. Returns {item}.
+//   POST {action:"list-borrow-items", group_id} — read-only: the group's live offered items — my_items (with matching_count + pending_request_count) and available_items (with owner_name + pending_request_count). Any active member incl. Observer. NOT gated. Not rate-limited: reads are not limited (G14).
+//   POST {action:"request-borrow", item_id, collect_at, return_at} — any active member incl. Observer: request a specific item for collection and return dates (date-only YYYY-MM-DD; collection today or later, return on or after collection). Gated on the `borrowing` flag. Post bucket (G14). Audit borrow_requested. Returns {request} (201).
+//   POST {action:"list-borrow-requests", group_id} — read-only: the group's borrow requests — my_requests (with owner_name + overdue) and requests_for_me (with borrower_name + overdue). Any active member incl. Observer. NOT gated. Not rate-limited: reads are not limited (G14).
+//   POST {action:"accept-borrow-request", request_id} — ONLY the item's owner accepts a pending request on their own item; accepting auto-declines other pending requests for the same item whose dates overlap (first confirmed wins). Gated on the `borrowing` flag. Post bucket (G14). Audit borrow_request_accepted. Returns {request}.
+//   POST {action:"decline-borrow-request", request_id} — ONLY the item's owner declines a pending request on their own item. Gated on the `borrowing` flag. Post bucket (G14). Audit borrow_request_declined. Returns {request}.
+//   POST {action:"withdraw-borrow-request", request_id} — ONLY the borrower withdraws their own pending request (an accepted loan cannot be withdrawn, it is returned). Gated on the `borrowing` flag. Post bucket (G14). Audit borrow_request_withdrawn. Returns {request}.
+//   POST {action:"return-borrow-item", request_id} — the borrower OR the owner marks an accepted loan returned (returned_at is set). Gated on the `borrowing` flag. Post bucket (G14). Audit borrow_item_returned. Returns {request}.
+//   POST {action:"add-shared-thing", group_id, name, notes?} — any active writer: register a shared thing — name 1-100 chars, notes optional 1-500 chars. At most 20 live things per registrar per group (400 shared_thing_limit_reached); one live thing per normalised name per group (409 shared_thing_exists). Gated on the `shared_things` flag. Post bucket (G14). Audit shared_thing_added. Returns {thing} (201).
+//   POST {action:"remove-shared-thing", thing_id} — ONLY the registrar removes their own live thing (removing auto-cancels its future bookings; past bookings stay booked as history). Gated on the `shared_things` flag. Post bucket (G14). Audit shared_thing_removed. Returns {thing} (with cancelled_bookings).
+//   POST {action:"list-shared-things", group_id} — read-only: the group's live shared things — my_things and available_things (each with registrar_name + upcoming_booking_count). Any active member incl. Observer. NOT gated. Not rate-limited: reads are not limited (G14).
+//   POST {action:"book-shared-thing", thing_id, purpose, start_at, end_at} — any active member incl. Observer: book a time window for a thing (purpose 1-200 chars; start in the future, end after start). The booker's own availability over the window is checked (busy 409 shared_thing_booker_busy); an overlapping booked booking for the same thing is refused 409 shared_thing_unavailable (first confirmed wins). Gated on the `shared_things` flag. Post bucket (G14). Audit shared_thing_booked. Returns {booking} (201).
+//   POST {action:"list-shared-thing-bookings", group_id} — read-only: the group's bookings — my_bookings and thing_bookings (every booking, with booker_name + purpose + window + status; group-visible by design). Any active member incl. Observer. NOT gated. Not rate-limited: reads are not limited (G14).
+//   POST {action:"cancel-shared-thing-booking", booking_id} — the booker, or Owner/Admin for any booking, cancels a booked booking (cancelled_at is set; cancelling frees the window). Gated on the `shared_things` flag. Post bucket (G14). Audit shared_thing_booking_cancelled. Returns {booking}.
+//   POST {action:"create-group-order", group_id, title, kind?, currency?, delivery_fee?, note?} — any active writer: open a group order (title 1-200 chars, kind takeaway|bulk, currency 3-letter default SGD, delivery fee 0 or more default 0, note optional 1-500 chars). The creator becomes the collector — exactly one collector per order. At most 5 open-or-closed orders per collector per group (400 group_order_limit_reached). Gated on the `group_orders` flag. Post bucket (G14). Audit group_order_created. Returns {order} (201).
+//   POST {action:"add-order-item", order_id, item, quantity?, price?, preferences?, substitutes?, spending_limit?} — any active member incl. Observer: add one line to an open order (item 1-200 chars, quantity 1-99 default 1, price 0 or more in the order currency, preferences/substitutes optional 1-200 chars, spending limit 0 or more — the most the requester will pay for this line in total). A price whose line total exceeds the spending limit is refused 400 group_order_over_limit. At most 20 live items per person per order (400 group_order_item_limit_reached). Gated on the `group_orders` flag. Post bucket (G14). Audit group_order_item_added. Returns {item} (201).
+//   POST {action:"remove-order-item", item_id} — the item's owner, or Owner/Admin for any item, removes a line from an open order (soft-delete; the order must be open, 409 group_order_not_open). Gated on the `group_orders` flag. Post bucket (G14). Audit group_order_item_removed. Returns {item}.
+//   POST {action:"list-group-orders", group_id} — read-only: the group's orders — my_orders (orders I collect) and orders (every order) each with items, per-person totals, the delivery-fee share, and expense_live. Any active member incl. Observer. NOT gated. Not rate-limited: reads are not limited (G14).
+//   POST {action:"close-group-order", order_id, prices?, delivery_fee?} — the collector, or Owner/Admin: approve the complete order for purchase (optional prices {item_id: unit price} fills unpriced items; optional delivery_fee sets the final fee). An order with no items cannot close (409 group_order_empty); an item still unpriced after the fill cannot close (409 group_order_unpriced_items); a price pushing a line over its spending limit cannot close (409 group_order_over_limit). Gated on the `group_orders` flag. Post bucket (G14). Audit group_order_closed. Returns {order} (with totals).
+//   POST {action:"collect-group-order", order_id} — the collector, or Owner/Admin: mark a closed order collected (delivered / picked up). The order must be closed (409 group_order_not_closed). Gated on the `group_orders` flag. Post bucket (G14). Audit group_order_collected. Returns {order}.
+//   POST {action:"settle-group-order", order_id} — the collector, or Owner/Admin: settle a collected order by creating ONE expense (payer = the collector, amount = the order total, currency = the order currency, split = by_item, one item per orderer). Needs the expenses flag ON as well as group_orders. The order must be collected (409 group_order_not_collected); an already-settled order is 409 group_order_already_settled; an orderer who left the group blocks settling (409 group_order_settle_blocked). Gated on the `group_orders` flag. Post bucket (G14). Audit group_order_settled + expense_created. Returns {order, expense, totals}.
+//   POST {action:"cancel-group-order", order_id} — the collector, or Owner/Admin: cancel an open or closed order (a collected, settled or cancelled order cannot be cancelled, 409 group_order_not_cancellable; the items stay on the cancelled order as history). Gated on the `group_orders` flag. Post bucket (G14). Audit group_order_cancelled. Returns {order}.
+//   POST {action:"create-gift", group_id, recipient_id, title, occasion?, currency?, target?} — any active writer: start a gift for a named recipient (recipient must be an active member other than the organiser, 400 invalid_gift_recipient; title 1-200 chars, 400 invalid_gift_title; occasion optional 1-100 chars, 400 invalid_gift_occasion; currency 3-letter default SGD, 400 invalid_currency; target optional positive-only, 400 invalid_gift_target). The creator becomes the organiser. At most 5 live (draft/open/collected/given) gifts per organiser per group (400 gift_limit_reached). Gated on the `gifts` flag. Post bucket (G14). Audit gift_created. Returns {gift} (201).
+//   POST {action:"open-gift", gift_id} — the organiser, or Owner/Admin: open a draft gift for contributions (a gift that is not a draft is 409 gift_not_openable). Gated on the `gifts` flag. Post bucket (G14). Audit gift_opened. Returns {gift}.
+//   POST {action:"contribute-gift", gift_id, amount, idea?} — any active member except the recipient, Observer included: pledge an amount in the gift currency, optionally with a gift idea 1-200 chars (400 invalid_gift_idea). The gift must be open (409 gift_not_open); the amount must be positive (400 invalid_gift_amount). Upsert — 201 on create, 200 on update. The response carries idea_duplicate_count (how many OTHER live contributions on the same gift already suggested the same idea, normalised exact text — a warning, never a refusal). Gated on the `gifts` flag. Post bucket (G14). Audit gift_contributed. Returns {contribution, created}.
+//   POST {action:"remove-contribution", contribution_id} — the contributor, or Owner/Admin: remove one live contribution (the gift must be open, 409 gift_not_open; a removed contribution is 404 gift_contribution_not_found). Gated on the `gifts` flag. Post bucket (G14). Audit gift_contribution_removed. Returns {removed: true}.
+//   POST {action:"list-gifts", group_id} — read-only: the group's gifts — my_gifts (gifts I organise) and gifts (every gift I may see) each with contributions, the running total and the contributor count — plus members (the active members, for the recipient picker). Any active member incl. Observer. NOT gated. Not rate-limited: reads are not limited (G14).
+//   POST {action:"collect-gift", gift_id} — the organiser, or Owner/Admin: mark an open gift collected (bought). The gift must be open (409 gift_not_collectable). Gated on the `gifts` flag. Post bucket (G14). Audit gift_collected. Returns {gift}.
+//   POST {action:"reveal-gift", gift_id} — the organiser, or Owner/Admin: mark a collected gift given — revealed to the recipient. The gift must be collected (409 gift_not_revealable). Gated on the `gifts` flag. Post bucket (G14). Audit gift_revealed. Returns {gift}.
+//   POST {action:"settle-gift", gift_id} — the organiser, or Owner/Admin: settle a given gift by creating ONE expense (payer = the organiser, amount = the total contributed, currency = the gift currency, split = by_item, one item per contributor). Needs the expenses flag ON as well as gifts. The gift must be given (409 gift_not_given); an already-settled gift is 409 gift_already_settled; a contributor who left the group blocks settling (409 gift_settle_blocked); a zero total cannot settle (409 gift_nothing_to_settle). Gated on the `gifts` flag. Post bucket (G14). Audit gift_settled + expense_created. Returns {gift, expense, totals}.
+//   POST {action:"cancel-gift", gift_id} — the organiser, or Owner/Admin: cancel a draft or open gift (a collected, given or settled gift cannot be cancelled, 409 gift_not_cancellable; the contributions stay on the cancelled gift as history). Gated on the `gifts` flag. Post bucket (G14). Audit gift_cancelled. Returns {gift}.
+//   POST {action:"propose-introduction", group_id, person_a_id, person_b_id, note?} — any active writer: propose introducing two other active members to each other (both must be active members other than the proposer and other than each other, 400 invalid_introduction_person; note optional 1-200 chars, 400 invalid_introduction_note; one pending introduction per unordered pair per group, 409 introduction_exists; at most 5 pending introductions per proposer per group, 400 introduction_limit_reached). The proposer is neither side. Gated on the `introductions` flag. Post bucket (G14). Audit introduction_proposed. Returns {introduction} (201).
+//   POST {action:"accept-introduction", introduction_id} — the side being asked: accept the introduction (person_a accepts first, then person_b; a side that already accepted is 409 introduction_already_accepted; an introduction that is no longer pending is 409 introduction_closed; when the second side accepts the status becomes introduced — both sides see each other's name). Gated on the `introductions` flag. Post bucket (G14). Audit introduction_accepted. Returns {introduction}.
+//   POST {action:"decline-introduction", introduction_id} — the side being asked: decline the introduction, quietly (an introduction that is no longer pending is 409 introduction_closed). The other side is never told who declined. Gated on the `introductions` flag. Post bucket (G14). Audit introduction_declined. Returns {introduction}.
+//   POST {action:"cancel-introduction", introduction_id} — the proposer, or Owner/Admin: cancel a pending introduction (a terminal introduction cannot be cancelled, 409 introduction_not_cancellable). Gated on the `introductions` flag. Post bucket (G14). Audit introduction_cancelled. Returns {introduction}.
+//   POST {action:"list-introductions", group_id} — read-only: the group's introductions — my_introductions (introductions I proposed) and introductions (every introduction I may see) each with the two people's names, the proposer, the note, the status and the two accepted flags — plus members (the active members, for the two person pickers). Any active member incl. Observer. NOT gated. Not rate-limited: reads are not limited (G14).
 //   POST {action:"set-household-limit", group_id, limit_id?, name?, kind?, member_ids?, min_at_home?, clear?} — Owner/Admin only: agree (create), update, or clear a household rule — name 1-100 chars unique per group while live (case-insensitive), kind stay_home|exclusive, member_ids a non-empty list of distinct active-member ids (stay_home needs at least 2), min_at_home 1..len for stay_home, null for exclusive. Gated on the `household_limits` flag. Management bucket (G14). Audit household_limit_set / household_limit_cleared. Returns {limit} or {cleared: true}.
 //   POST {action:"list-household-limits", group_id} — read-only: the group's live household rules, oldest first, each with member names. Any active member incl. Observer. NOT gated. Not rate-limited: reads are not limited (G14).
 //   POST {action:"check-household-limits", proposal_id} — read-only: one entry per live household rule for a proposal — fits|violated + a counts-only detail. Any active member incl. Observer. Gated on the `household_limits` flag. Not rate-limited: reads are not limited (G14).
@@ -2162,7 +3168,7 @@ async function checkRateLimit(db: ReturnType<typeof createClient>, key: string, 
 // feature adds its key here (and in protocol.json `features`) when
 // it ships. A feature is ON for a group only when a row in
 // group_feature_flags says enabled = true; no row means OFF.
-const KNOWN_FEATURES = ["polls", "rsvp", "threads", "structured_pings", "search", "recurring", "smart_slots", "digest", "shared_lists", "tasks", "expenses", "trip_itineraries", "reminders", "memories", "webhooks", "private_limits", "free_vs_willing", "permission_per_request", "conditional_yes", "short_holds", "free_busy_stale", "plans_rechecked", "telegram_bridge", "backup_plan", "talks_stalled", "short_notice", "shared_interests", "telegram_autoreply", "fair_effort", "household_limits", "linked_swaps", "handovers", "help_matching"] as const;
+const KNOWN_FEATURES = ["polls", "rsvp", "threads", "structured_pings", "search", "recurring", "smart_slots", "digest", "shared_lists", "tasks", "expenses", "trip_itineraries", "reminders", "memories", "webhooks", "private_limits", "free_vs_willing", "permission_per_request", "conditional_yes", "short_holds", "free_busy_stale", "plans_rechecked", "telegram_bridge", "backup_plan", "talks_stalled", "short_notice", "shared_interests", "telegram_autoreply", "fair_effort", "household_limits", "linked_swaps", "handovers", "help_matching", "shared_errands", "carpooling", "borrowing", "shared_things", "group_orders", "gifts", "introductions"] as const;
 async function featureEnabled(db: ReturnType<typeof createClient>, groupId: string, feature: string): Promise<boolean> {
   const { data } = await db.from("group_feature_flags").select("enabled").eq("group_id", groupId).eq("feature", feature).maybeSingle();
   return (data as { enabled: boolean } | null)?.enabled === true;
@@ -4451,6 +5457,54 @@ const INTEREST_MAX_LIVE = 20;
 // handlers touch must never sit below serve().
 const HELP_MAX_LIVE = 20;
 
+// Shared errands (V3): per-person live-errand cap — a private
+// list, not a catalogue. Declared HERE, before serve(), for
+// the same TDZ reason as STALL_QUIET_MS above: consts the
+// handlers touch must never sit below serve().
+const ERRAND_MAX_LIVE = 20;
+
+// Carpooling (V3): two trips match when their destinations
+// normalise equal AND their departures are within this
+// window of each other; the trip window for the
+// availability check runs to arrival_at when given, else
+// departure_at + this window. Declared HERE, before
+// serve(), for the same TDZ reason as STALL_QUIET_MS above:
+// consts the handlers touch must never sit below serve().
+const CARPOOL_MATCH_WINDOW_MS = 2 * 60 * 60 * 1000;
+// Carpooling (V3): per-driver live-trip cap, seat bounds.
+const CARPOOL_MAX_LIVE_TRIPS = 5;
+const CARPOOL_MAX_SEATS = 8;
+const CARPOOL_MAX_SEATS_NEEDED = 4;
+
+// Borrowing (V3): per-owner live-item cap — an offered
+// list, not a catalogue. Declared HERE, before serve(), for
+// the same TDZ reason as STALL_QUIET_MS above: consts the
+// handlers touch must never sit below serve().
+const BORROW_MAX_LIVE_ITEMS = 20;
+
+// Shared things (V3): per-registrar live-thing cap, and the
+// per-booker upcoming-booking cap — a shared calendar, not a
+// reservation system. Same TDZ reason as above.
+const SHARED_THING_MAX_LIVE_THINGS = 20;
+const SHARED_THING_MAX_UPCOMING_BOOKINGS = 20;
+
+// Group orders (V3): per-collector open-order cap, and the
+// per-person live-item cap per order — one person takes one
+// order, everyone lists what they want. Same TDZ reason as
+// above.
+const GROUP_ORDER_MAX_OPEN_ORDERS = 5;
+const GROUP_ORDER_MAX_ITEMS_PER_PERSON = 20;
+
+// Gifts and surprises (V3): the per-organiser live-gift cap —
+// one person organises at most five live gifts per group.
+// Same TDZ reason as above.
+const GIFT_MAX_LIVE_GIFTS = 5;
+
+// Mutual introductions (V3): the per-proposer pending cap —
+// one person proposes at most five pending introductions
+// per group. Same TDZ reason as above.
+const INTRODUCTION_MAX_PENDING_PER_PROPOSER = 5;
+
 // Share the effort fairly (V3): the four rotating roles and
 // the history-list cap. Declared HERE, before serve(), for
 // the same TDZ reason as STALL_QUIET_MS above: consts the
@@ -6534,6 +7588,504 @@ async function helpConfirmedForRequest(db: ReturnType<typeof createClient>, matc
       return o ? { offerer_name: names.get(o.user_id) ?? null, offer: o.offer, confirmed_at: x.confirmed_at } : null;
     })
     .filter((c): c is { offerer_name: string | null; offer: string; confirmed_at: string } => c !== null);
+}
+// Shared errands (V3): one row per errand / run / run item.
+// Wire shapes never carry another member's id before their
+// accept — item text, never names (the interests rule,
+// adapted: a runner must see WHAT to buy, never WHO asked).
+type ErrandRow = { id: string; group_id: string; user_id: string; item: string; store: string; spending_limit_cents: number; substitutes: string | null; fulfilled_at: string | null; created_at: string; updated_at: string; deleted_at: string | null };
+type ErrandRunRow = { id: string; group_id: string; store: string; runner_id: string; status: string; created_at: string; updated_at: string; completed_at: string | null; cancelled_at: string | null };
+type ErrandRunItemRow = { id: string; run_id: string; errand_id: string; status: string; created_at: string; updated_at: string; responded_at: string | null };
+// Shared errands (V3): normalise free-text store labels for
+// matching — the same rule as interests and help labels
+// (trim, lowercase, collapse internal whitespace runs to
+// one space). "FairPrice Clementi" == "fairprice
+// clementi"; "FairPrice" != "FairPrice Clementi" !=
+// "NTUC". No taxonomy, no stemming, no semantic matching:
+// the platform has no store taxonomy — and no location
+// data at all — and must not invent either.
+function normaliseStore(s: string): string {
+  return normaliseHelp(s);
+}
+// Borrowing (V3): one row per offered item / loan request.
+// Wire shapes never carry another member's id before their
+// accept — an offered item is a public declaration (item,
+// owner name, condition), but who requested it is visible
+// only to the owner and the requester; every other member
+// sees counts only. A request row snapshots the item text,
+// so a loan stays readable after the item is removed.
+type BorrowItemRow = { id: string; group_id: string; owner_id: string; item: string; condition: string | null; created_at: string; updated_at: string; deleted_at: string | null };
+type BorrowRequestRow = { id: string; item_id: string; group_id: string; owner_id: string; borrower_id: string; item: string; collect_at: string; return_at: string; status: string; created_at: string; updated_at: string; responded_at: string | null; returned_at: string | null };
+// Borrowing (V3): normalise free-text item labels for
+// matching — the same rule as interests, help labels,
+// store labels and destinations (trim, lowercase,
+// collapse internal whitespace runs to one space).
+// "Drill" == "drill" == "  DRILL  "; "Drill" != "Drill
+// bits" != "Ladder". No taxonomy, no stemming, no semantic
+// matching: the platform has no item taxonomy — and must
+// not invent one.
+function normaliseItem(s: string): string {
+  return normaliseHelp(s);
+}
+// Borrowing (V3): a strict date-only check — YYYY-MM-DD
+// that is a real calendar date (2026-02-30 is not).
+function isValidBorrowDate(s: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+  const ms = Date.parse(s + "T00:00:00Z");
+  if (isNaN(ms)) return false;
+  return new Date(ms).toISOString().slice(0, 10) === s;
+}
+// Borrowing (V3): today's UTC date, for the collect-not-in-
+// the-past check and the overdue computation.
+function todayUtc(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+// Borrowing (V3): two inclusive date ranges overlap when
+// each starts on or before the other ends. String
+// comparison works because YYYY-MM-DD sorts lexically.
+function borrowDatesOverlap(aCollect: string, aReturn: string, bCollect: string, bReturn: string): boolean {
+  return aCollect <= bReturn && bCollect <= aReturn;
+}
+// Borrowing (V3): all live offered items for one group,
+// oldest first. An item is live while it is not removed —
+// liveness is computed, never stored, so no cron is needed.
+async function allLiveBorrowItems(db: ReturnType<typeof createClient>, groupId: string): Promise<BorrowItemRow[]> {
+  const { data } = await db.from("borrow_items").select("id,group_id,owner_id,item,condition,created_at,updated_at,deleted_at").eq("group_id", groupId).is("deleted_at", null).order("created_at", { ascending: true });
+  return ((data ?? []) as BorrowItemRow[]);
+}
+// Borrowing (V3): all loan requests for a set of items,
+// oldest first.
+async function allBorrowRequests(db: ReturnType<typeof createClient>, itemIds: string[]): Promise<BorrowRequestRow[]> {
+  if (itemIds.length === 0) return [];
+  const { data } = await db.from("borrow_requests").select("id,item_id,group_id,owner_id,borrower_id,item,collect_at,return_at,status,created_at,updated_at,responded_at,returned_at").in("item_id", itemIds).order("created_at", { ascending: true });
+  return ((data ?? []) as BorrowRequestRow[]);
+}
+// Borrowing (V3): all loan requests for one group, oldest
+// first — the read behind list-borrow-requests.
+async function allGroupBorrowRequests(db: ReturnType<typeof createClient>, groupId: string): Promise<BorrowRequestRow[]> {
+  const { data } = await db.from("borrow_requests").select("id,item_id,group_id,owner_id,borrower_id,item,collect_at,return_at,status,created_at,updated_at,responded_at,returned_at").eq("group_id", groupId).order("created_at", { ascending: true });
+  return ((data ?? []) as BorrowRequestRow[]);
+}
+// Borrowing (V3): the public shape of an offered item —
+// owner name, item, condition, and how many requests are
+// waiting on it. No ids of any member, ever.
+function shapeBorrowItem(t: BorrowItemRow, ownerName: string | null, requests: BorrowRequestRow[]): { id: string; item: string; condition: string | null; owner_name: string | null; created_at: string; pending_request_count: number } {
+  return { id: t.id, item: t.item, condition: t.condition, owner_name: ownerName, created_at: t.created_at, pending_request_count: requests.filter((r) => r.status === "pending").length };
+}
+// Borrowing (V3): the public shape of a loan request —
+// item (snapshotted at request time), both parties' names,
+// the agreed collection and return dates, status, and
+// whether the loan is overdue. Overdue is computed, never
+// stored: accepted AND the return date is before today.
+function shapeBorrowRequest(r: BorrowRequestRow, ownerName: string | null, borrowerName: string | null, today: string): { id: string; item_id: string; item: string; owner_name: string | null; borrower_name: string | null; collect_at: string; return_at: string; status: string; overdue: boolean; created_at: string; responded_at: string | null; returned_at: string | null } {
+  return { id: r.id, item_id: r.item_id, item: r.item, owner_name: ownerName, borrower_name: borrowerName, collect_at: r.collect_at, return_at: r.return_at, status: r.status, overdue: r.status === "accepted" && r.return_at < today, created_at: r.created_at, responded_at: r.responded_at, returned_at: r.returned_at };
+}
+// Shared things (V3): one row per registered thing / booking.
+// Wire shapes carry booker names by design — a shared thing's
+// calendar only works if the group can see who has the thing
+// and when (the swaps precedent: visibility is the point, the
+// gate is the conflict check). A booking row snapshots the
+// thing's name, so a booking stays readable after the thing is
+// removed.
+type SharedThingRow = { id: string; group_id: string; created_by: string; name: string; notes: string | null; created_at: string; updated_at: string; deleted_at: string | null };
+type SharedThingBookingRow = { id: string; thing_id: string; group_id: string; booker_id: string; thing: string; purpose: string; start_at: string; end_at: string; status: string; created_at: string; updated_at: string; cancelled_at: string | null };
+// Shared things (V3): normalise free-text thing names — the
+// same rule as interests, help labels, store labels,
+// destinations and item labels (trim, lowercase, collapse
+// internal whitespace runs to one space). "Family car" ==
+// "family car" == "  FAMILY CAR  "; "Family car" != "Family
+// car 2" != "Car". The name IS the thing's identity: one live
+// thing per normalised name per group. No taxonomy, no
+// stemming, no semantic matching: the platform has no thing
+// taxonomy — and must not invent one.
+function normaliseThingName(s: string): string {
+  return normaliseHelp(s);
+}
+// Shared things (V3): a booking window is two ISO datetimes.
+// The string must look like an ISO datetime and parse to a
+// real instant (2026-02-30T09:00 is not).
+function isValidSharedThingTime(s: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,6})?)?(Z|[+-]\d{2}:\d{2})?$/.test(s)) return false;
+  return !isNaN(Date.parse(s));
+}
+// Shared things (V3): half-open overlap — two windows overlap
+// when each starts before the other ends. Back-to-back
+// bookings (one ends 13:00, the next starts 13:00) do NOT
+// overlap. Callers normalise both ends to ISO Z strings
+// first, so string comparison is chronological.
+function sharedThingWindowsOverlap(aStart: string, aEnd: string, bStart: string, bEnd: string): boolean {
+  return aStart < bEnd && bStart < aEnd;
+}
+// Shared things (V3): the availability half of the carpooling
+// checkTripWindow — the booker's OWN rows only, over
+// [startAt, endAt]. The latest deciding answer wins: a busy
+// answer overlapping the window refuses, a newer free answer
+// covering the window clears it; no answer never blocks; when
+// the group's free_busy_stale flag is on, only fresh answers
+// decide. Deliberately NOT the whole checkTripWindow: a
+// booking is not a trip, so max_travel_minutes is never
+// evaluated. Returns "busy" when the booker is busy, else
+// null.
+async function checkSharedThingWindow(db: ReturnType<typeof createClient>, groupId: string, userId: string, startAt: string, endAt: string): Promise<"busy" | null> {
+  const rows = (await availabilityFor(db, groupId, [userId])) as AvailRow[];
+  const liveRows = (await featureEnabled(db, groupId, "free_busy_stale")) ? rows.filter((r) => isFreshAvail(r)) : rows;
+  if (memberWindowState(liveRows, startAt, endAt) === "busy") return "busy";
+  return null;
+}
+// Shared things (V3): all live registered things for one
+// group, oldest first. A thing is live while it is not
+// removed — liveness is computed, never stored, so no cron is
+// needed.
+async function allLiveSharedThings(db: ReturnType<typeof createClient>, groupId: string): Promise<SharedThingRow[]> {
+  const { data } = await db.from("shared_things").select("id,group_id,created_by,name,notes,created_at,updated_at,deleted_at").eq("group_id", groupId).is("deleted_at", null).order("created_at", { ascending: true });
+  return ((data ?? []) as SharedThingRow[]);
+}
+// Shared things (V3): all bookings for a set of things,
+// oldest first.
+async function allSharedThingBookings(db: ReturnType<typeof createClient>, thingIds: string[]): Promise<SharedThingBookingRow[]> {
+  if (thingIds.length === 0) return [];
+  const { data } = await db.from("shared_thing_bookings").select("id,thing_id,group_id,booker_id,thing,purpose,start_at,end_at,status,created_at,updated_at,cancelled_at").in("thing_id", thingIds).order("start_at", { ascending: true });
+  return ((data ?? []) as SharedThingBookingRow[]);
+}
+// Shared things (V3): all bookings for one group, earliest
+// start first — the read behind list-shared-thing-bookings.
+// Bookings on removed things are included: the thing name is
+// snapshotted on the row, so the calendar history survives.
+async function allGroupSharedThingBookings(db: ReturnType<typeof createClient>, groupId: string): Promise<SharedThingBookingRow[]> {
+  const { data } = await db.from("shared_thing_bookings").select("id,thing_id,group_id,booker_id,thing,purpose,start_at,end_at,status,created_at,updated_at,cancelled_at").eq("group_id", groupId).order("start_at", { ascending: true });
+  return ((data ?? []) as SharedThingBookingRow[]);
+}
+// Shared things (V3): the public shape of a registered thing
+// — registrar name, name, notes, and how many upcoming
+// bookings it has. Upcoming is computed, never stored: a
+// BOOKED booking whose end is still in the future. No ids of
+// any member, ever.
+function shapeSharedThing(t: SharedThingRow, registrarName: string | null, bookings: SharedThingBookingRow[]): { id: string; name: string; notes: string | null; registrar_name: string | null; created_at: string; upcoming_booking_count: number } {
+  const now = new Date().toISOString();
+  return { id: t.id, name: t.name, notes: t.notes, registrar_name: registrarName, created_at: t.created_at, upcoming_booking_count: bookings.filter((r) => r.status === "booked" && r.end_at > now).length };
+}
+// Shared things (V3): the public shape of a booking — thing
+// (snapshotted at booking time), booker name, purpose, the
+// window, status, and when it was cancelled. Bookings are
+// group-visible by design: every member sees who booked the
+// thing and when — that IS the calendar.
+function shapeSharedThingBooking(r: SharedThingBookingRow, bookerName: string | null): { id: string; thing_id: string; thing: string; booker_name: string | null; purpose: string; start_at: string; end_at: string; status: string; created_at: string; cancelled_at: string | null } {
+  return { id: r.id, thing_id: r.thing_id, thing: r.thing, booker_name: bookerName, purpose: r.purpose, start_at: r.start_at, end_at: r.end_at, status: r.status, created_at: r.created_at, cancelled_at: r.cancelled_at };
+}
+// Group orders (V3): one row per order / order item. Wire
+// shapes carry orderer names AND user ids by design — an
+// order only works if the whole group can see it, and
+// per-person totals must say WHO owes what (the expenses
+// shares precedent: who owes what is the point). Prices are
+// integer cents in the database and decimal numbers on the
+// wire (like expenses amounts).
+type GroupOrderRow = { id: string; group_id: string; collector_id: string; title: string; kind: string; currency: string; delivery_fee_cents: number; note: string | null; status: string; expense_id: string | null; created_at: string; updated_at: string; closed_at: string | null; collected_at: string | null; settled_at: string | null; cancelled_at: string | null };
+type GroupOrderItemRow = { id: string; order_id: string; group_id: string; user_id: string; item: string; quantity: number; price_cents: number | null; preferences: string | null; substitutes: string | null; spending_limit_cents: number | null; created_at: string; updated_at: string; deleted_at: string | null };
+// Group orders (V3): a non-negative money amount with at most
+// 2 decimal places, as a JSON number or a numeric string —
+// the expenses money rule with 0 allowed. parseMoney is
+// positive-only, so a free item (price 0), no delivery fee
+// (0), or a zero spending cap all need this. Anything else
+// (negative, 3+ decimals, non-numeric, over the numeric(12,2)
+// max) is null — the caller answers 400, never silently
+// rounds.
+function parseGroupOrderMoney(v: unknown): number | null {
+  if (typeof v === "number") {
+    if (!Number.isFinite(v) || v < 0 || v > MAX_EXPENSE_AMOUNT) return null;
+    if (!/^\d+(\.\d{1,2})?$/.test(String(v))) return null;
+    return v;
+  }
+  if (typeof v === "string") {
+    const t = v.trim();
+    if (!/^\d+(\.\d{1,2})?$/.test(t)) return null;
+    const n = Number(t);
+    if (!Number.isFinite(n) || n < 0 || n > MAX_EXPENSE_AMOUNT) return null;
+    return n;
+  }
+  return null;
+}
+// Group orders (V3): all live items for one order, oldest
+// first. An item is live while it is not removed —
+// liveness is computed, never stored, so no cron is needed.
+async function allLiveGroupOrderItems(db: ReturnType<typeof createClient>, orderId: string): Promise<GroupOrderItemRow[]> {
+  const { data } = await db.from("group_order_items").select("id,order_id,group_id,user_id,item,quantity,price_cents,preferences,substitutes,spending_limit_cents,created_at,updated_at,deleted_at").eq("order_id", orderId).is("deleted_at", null).order("created_at", { ascending: true });
+  return ((data ?? []) as GroupOrderItemRow[]);
+}
+// Group orders (V3): all live items for a set of orders,
+// oldest first.
+async function allGroupOrderItems(db: ReturnType<typeof createClient>, orderIds: string[]): Promise<GroupOrderItemRow[]> {
+  if (orderIds.length === 0) return [];
+  const { data } = await db.from("group_order_items").select("id,order_id,group_id,user_id,item,quantity,price_cents,preferences,substitutes,spending_limit_cents,created_at,updated_at,deleted_at").in("order_id", orderIds).is("deleted_at", null).order("created_at", { ascending: true });
+  return ((data ?? []) as GroupOrderItemRow[]);
+}
+// Group orders (V3): all orders for one group, newest first.
+async function allGroupOrders(db: ReturnType<typeof createClient>, groupId: string): Promise<GroupOrderRow[]> {
+  const { data } = await db.from("group_orders").select("id,group_id,collector_id,title,kind,currency,delivery_fee_cents,note,status,expense_id,created_at,updated_at,closed_at,collected_at,settled_at,cancelled_at").eq("group_id", groupId).order("created_at", { ascending: false }).limit(50);
+  return ((data ?? []) as GroupOrderRow[]);
+}
+// Group orders (V3): the per-person totals for one order —
+// each orderer's own lines (price x quantity) PLUS an even
+// share of the delivery fee. The fee is split evenly among
+// the people who ordered, in integer cents, with the
+// remainder (1 cent each) going to the first orderers in
+// order-of-first-item order — the expenses equal-split
+// rule (computeSharesCents' splitEvenly). The collector's
+// own items count too when they ordered. Totals are
+// computed, never stored — items are locked at close, so
+// close and settle always agree. Returns the totals in
+// first-item order plus the order total in cents. An
+// unpriced item contributes nothing to its owner's
+// items_total — totals are only final once every item is
+// priced (close refuses while any item is unpriced).
+function groupOrderTotals(items: GroupOrderItemRow[], deliveryFeeCents: number): { totals: { user_id: string; items_total_cents: number; fee_share_cents: number; total_cents: number }[]; order_total_cents: number } {
+  const orderers: string[] = [];
+  const itemsTotal = new Map<string, number>();
+  for (const it of items) {
+    if (!orderers.includes(it.user_id)) orderers.push(it.user_id);
+    if (it.price_cents !== null) itemsTotal.set(it.user_id, (itemsTotal.get(it.user_id) ?? 0) + it.price_cents * it.quantity);
+  }
+  const feeShares = new Map<string, number>();
+  if (orderers.length > 0 && deliveryFeeCents > 0) {
+    const base = Math.floor(deliveryFeeCents / orderers.length);
+    const rem = deliveryFeeCents - base * orderers.length;
+    orderers.forEach((uid, i) => feeShares.set(uid, base + (i < rem ? 1 : 0)));
+  }
+  let orderTotal = 0;
+  const totals = orderers.map((uid) => {
+    const itemsCents = itemsTotal.get(uid) ?? 0;
+    const feeCents = feeShares.get(uid) ?? 0;
+    orderTotal += itemsCents + feeCents;
+    return { user_id: uid, items_total_cents: itemsCents, fee_share_cents: feeCents, total_cents: itemsCents + feeCents };
+  });
+  return { totals, order_total_cents: orderTotal };
+}
+// Group orders (V3): the public shape of one order item —
+// who ordered it, what, how many, the unit price and line
+// total (null while unpriced), preferences, substitutes,
+// and the spending limit. Prices are decimal numbers on
+// the wire, like expenses amounts.
+function shapeGroupOrderItem(it: GroupOrderItemRow, userName: string | null): { id: string; order_id: string; user_id: string; user_name: string | null; item: string; quantity: number; price: number | null; line_total: number | null; preferences: string | null; substitutes: string | null; spending_limit: number | null; created_at: string } {
+  return { id: it.id, order_id: it.order_id, user_id: it.user_id, user_name: userName, item: it.item, quantity: it.quantity, price: it.price_cents === null ? null : it.price_cents / 100, line_total: it.price_cents === null ? null : (it.price_cents * it.quantity) / 100, preferences: it.preferences, substitutes: it.substitutes, spending_limit: it.spending_limit_cents === null ? null : it.spending_limit_cents / 100, created_at: it.created_at };
+}
+// Group orders (V3): the public shape of one order —
+// collector name, title, kind, currency, delivery fee,
+// status, the expense it settled into (with whether that
+// expense is still live), the items, the per-person totals
+// (user ids + names — who owes what is the point, like
+// expense shares), and the order total. Unpriced items are
+// counted so the collector can see what still needs a
+// price before closing.
+function shapeGroupOrder(o: GroupOrderRow, collectorName: string | null, items: GroupOrderItemRow[], names: Map<string, string>, expenseLive: boolean): { id: string; group_id: string; collector_id: string; collector_name: string | null; title: string; kind: string; currency: string; delivery_fee: number; note: string | null; status: string; expense_id: string | null; expense_live: boolean; created_at: string; closed_at: string | null; collected_at: string | null; settled_at: string | null; cancelled_at: string | null; items: ReturnType<typeof shapeGroupOrderItem>[]; totals: { user_id: string; user_name: string | null; items_total: number; fee_share: number; total: number }[]; order_total: number; unpriced_count: number; orderer_count: number } {
+  const { totals, order_total_cents } = groupOrderTotals(items, o.delivery_fee_cents);
+  return { id: o.id, group_id: o.group_id, collector_id: o.collector_id, collector_name: collectorName, title: o.title, kind: o.kind, currency: o.currency, delivery_fee: o.delivery_fee_cents / 100, note: o.note, status: o.status, expense_id: o.expense_id, expense_live: expenseLive, created_at: o.created_at, closed_at: o.closed_at, collected_at: o.collected_at, settled_at: o.settled_at, cancelled_at: o.cancelled_at, items: items.map((it) => shapeGroupOrderItem(it, names.get(it.user_id) ?? null)), totals: totals.map((t) => ({ user_id: t.user_id, user_name: names.get(t.user_id) ?? null, items_total: t.items_total_cents / 100, fee_share: t.fee_share_cents / 100, total: t.total_cents / 100 })), order_total: order_total_cents / 100, unpriced_count: items.filter((it) => it.price_cents === null).length, orderer_count: totals.length };
+}
+type GiftRow = { id: string; group_id: string; organiser_id: string; recipient_id: string; title: string; occasion: string | null; currency: string; target_cents: number | null; status: string; expense_id: string | null; created_at: string; opened_at: string | null; collected_at: string | null; given_at: string | null; settled_at: string | null; cancelled_at: string | null };
+type GiftContributionRow = { id: string; gift_id: string; group_id: string; contributor_id: string; amount_cents: number; idea: string | null; created_at: string; updated_at: string; deleted_at: string | null };
+// Gifts and surprises (V3): all live contributions for one
+// gift, oldest first. A contribution is live while it is not
+// removed — liveness is computed, never stored, so no cron
+// is needed.
+async function allLiveGiftContributions(db: ReturnType<typeof createClient>, giftId: string): Promise<GiftContributionRow[]> {
+  const { data } = await db.from("gift_contributions").select("id,gift_id,group_id,contributor_id,amount_cents,idea,created_at,updated_at,deleted_at").eq("gift_id", giftId).is("deleted_at", null).order("created_at", { ascending: true });
+  return ((data ?? []) as GiftContributionRow[]);
+}
+// Gifts and surprises (V3): all live contributions for a set
+// of gifts, oldest first.
+async function allGiftContributions(db: ReturnType<typeof createClient>, giftIds: string[]): Promise<GiftContributionRow[]> {
+  if (giftIds.length === 0) return [];
+  const { data } = await db.from("gift_contributions").select("id,gift_id,group_id,contributor_id,amount_cents,idea,created_at,updated_at,deleted_at").in("gift_id", giftIds).is("deleted_at", null).order("created_at", { ascending: true });
+  return ((data ?? []) as GiftContributionRow[]);
+}
+// Gifts and surprises (V3): all gifts for one group, newest
+// first.
+async function allGifts(db: ReturnType<typeof createClient>, groupId: string): Promise<GiftRow[]> {
+  const { data } = await db.from("gifts").select("id,group_id,organiser_id,recipient_id,title,occasion,currency,target_cents,status,expense_id,created_at,opened_at,collected_at,given_at,settled_at,cancelled_at").eq("group_id", groupId).order("created_at", { ascending: false }).limit(50);
+  return ((data ?? []) as GiftRow[]);
+}
+// Gifts and surprises (V3): whether the caller may see this
+// gift — the exclusion rule, server-enforced, never UI-only:
+// the recipient sees a gift ONLY once it is given or
+// settled; a cancelled gift is NEVER shown to its
+// recipient; a draft is visible to the organiser and to
+// Owner/Admin only. Everyone else sees every gift.
+function isGiftVisibleTo(g: GiftRow, callerId: string, isOwnerOrAdmin: boolean): boolean {
+  if (g.recipient_id === callerId) return g.status === "given" || g.status === "settled";
+  if (g.status === "draft") return g.organiser_id === callerId || isOwnerOrAdmin;
+  return true;
+}
+// Gifts and surprises (V3): the duplicate-idea
+// normalisation — trim, lowercase, collapse inner
+// whitespace (the help-matching rule). Two ideas are
+// duplicates when their normalised forms are equal.
+function normaliseGiftIdea(idea: string): string {
+  return idea.trim().toLowerCase().replace(/\s+/g, " ");
+}
+// Gifts and surprises (V3): how many OTHER live
+// contributions on the same gift already suggested the
+// same idea (normalised). A warning, never a refusal.
+function giftIdeaDuplicateCount(contributions: GiftContributionRow[], contributionId: string | null, idea: string | null): number {
+  if (!idea) return 0;
+  const norm = normaliseGiftIdea(idea);
+  return contributions.filter((c) => c.id !== contributionId && c.idea !== null && normaliseGiftIdea(c.idea) === norm).length;
+}
+// Gifts and surprises (V3): the public shape of one
+// contribution — who pledged what, the idea, and the
+// duplicate-idea warning count.
+function shapeGiftContribution(c: GiftContributionRow, contributorName: string | null, duplicateCount: number): { id: string; gift_id: string; contributor_id: string; contributor_name: string | null; amount: number; idea: string | null; idea_duplicate_count: number; created_at: string; updated_at: string } {
+  return { id: c.id, gift_id: c.gift_id, contributor_id: c.contributor_id, contributor_name: contributorName, amount: c.amount_cents / 100, idea: c.idea, idea_duplicate_count: duplicateCount, created_at: c.created_at, updated_at: c.updated_at };
+}
+// Gifts and surprises (V3): the public shape of one gift —
+// organiser and recipient names, title, occasion, currency,
+// target, status, the expense it settled into (with whether
+// that expense is still live), the contributions, the
+// running total and the contributor count. Totals are
+// computed, never stored.
+function shapeGift(g: GiftRow, organiserName: string | null, recipientName: string | null, contributions: GiftContributionRow[], names: Map<string, string>, expenseLive: boolean): { id: string; group_id: string; organiser_id: string; organiser_name: string | null; recipient_id: string; recipient_name: string | null; title: string; occasion: string | null; currency: string; target: number | null; status: string; expense_id: string | null; expense_live: boolean; created_at: string; opened_at: string | null; collected_at: string | null; given_at: string | null; settled_at: string | null; cancelled_at: string | null; contributions: ReturnType<typeof shapeGiftContribution>[]; total_contributed: number; contributor_count: number } {
+  const totalCents = contributions.reduce((s, c) => s + c.amount_cents, 0);
+  return { id: g.id, group_id: g.group_id, organiser_id: g.organiser_id, organiser_name: organiserName, recipient_id: g.recipient_id, recipient_name: recipientName, title: g.title, occasion: g.occasion, currency: g.currency, target: g.target_cents === null ? null : g.target_cents / 100, status: g.status, expense_id: g.expense_id, expense_live: expenseLive, created_at: g.created_at, opened_at: g.opened_at, collected_at: g.collected_at, given_at: g.given_at, settled_at: g.settled_at, cancelled_at: g.cancelled_at, contributions: contributions.map((c) => shapeGiftContribution(c, names.get(c.contributor_id) ?? null, giftIdeaDuplicateCount(contributions, c.id, c.idea))), total_contributed: totalCents / 100, contributor_count: new Set(contributions.map((c) => c.contributor_id)).size };
+}
+type IntroductionRow = { id: string; group_id: string; proposer_id: string; person_a_id: string; person_b_id: string; note: string | null; status: string; accepted_a_at: string | null; accepted_b_at: string | null; introduced_at: string | null; declined_at: string | null; cancelled_at: string | null; created_at: string };
+// Mutual introductions (V3): all introductions for one
+// group, newest first.
+async function allIntroductions(db: ReturnType<typeof createClient>, groupId: string): Promise<IntroductionRow[]> {
+  const { data } = await db.from("introductions").select("id,group_id,proposer_id,person_a_id,person_b_id,note,status,accepted_a_at,accepted_b_at,introduced_at,declined_at,cancelled_at,created_at").eq("group_id", groupId).order("created_at", { ascending: false }).limit(50);
+  return ((data ?? []) as IntroductionRow[]);
+}
+// Mutual introductions (V3): whether the caller may see
+// this introduction — the consent rule, server-enforced,
+// never UI-only: the proposer and Owner/Admin always see
+// it; person_a always sees it (person_a is asked first);
+// person_b sees it only once person_a has accepted;
+// everyone else never sees it — no placeholder, no count.
+function isIntroductionVisibleTo(i: IntroductionRow, callerId: string, isOwnerOrAdmin: boolean): boolean {
+  if (i.proposer_id === callerId || isOwnerOrAdmin) return true;
+  if (i.person_a_id === callerId) return true;
+  if (i.person_b_id === callerId) return i.accepted_a_at !== null;
+  return false;
+}
+// Mutual introductions (V3): the public shape of one
+// introduction — the proposer's name, both people's names,
+// the note, the status, and the two accepted flags (the
+// PWA and the Muse decide from these who is being asked).
+// The note is the proposer's own words; audit rows never
+// carry it.
+function shapeIntroduction(i: IntroductionRow, proposerName: string | null, personAName: string | null, personBName: string | null): { id: string; group_id: string; proposer_id: string; proposer_name: string | null; person_a_id: string; person_a_name: string | null; person_b_id: string; person_b_name: string | null; note: string | null; status: string; accepted_a: boolean; accepted_b: boolean; created_at: string; introduced_at: string | null; declined_at: string | null; cancelled_at: string | null } {
+  return { id: i.id, group_id: i.group_id, proposer_id: i.proposer_id, proposer_name: proposerName, person_a_id: i.person_a_id, person_a_name: personAName, person_b_id: i.person_b_id, person_b_name: personBName, note: i.note, status: i.status, accepted_a: i.accepted_a_at !== null, accepted_b: i.accepted_b_at !== null, created_at: i.created_at, introduced_at: i.introduced_at, declined_at: i.declined_at, cancelled_at: i.cancelled_at };
+}
+// Carpooling (V3): one row per trip / seat request. Wire
+// shapes never carry another member's id before their
+// accept — a trip is a public declaration (destination,
+// driver name, seats, times, pickup points), but who asked
+// for a seat is visible only to the driver and the
+// requester; every other member sees counts only.
+type CarpoolTripRow = { id: string; group_id: string; driver_id: string; destination: string; seats_total: number; departure_at: string; arrival_at: string | null; pickup_points: string; detour_note: string | null; created_at: string; updated_at: string; deleted_at: string | null };
+type CarpoolSeatRequestRow = { id: string; trip_id: string; passenger_id: string; seats_needed: number; pickup_point: string; note: string | null; status: string; created_at: string; updated_at: string; responded_at: string | null };
+// Carpooling (V3): normalise free-text destination labels
+// for matching — the same rule as interests, help labels
+// and store labels (trim, lowercase, collapse internal
+// whitespace runs to one space). "Changi Airport" ==
+// "changi airport"; "Changi Airport" != "Changi Airport
+// T1" != "Jurong East MRT". No taxonomy, no stemming, no
+// semantic matching: the platform has no place taxonomy —
+// and no location data at all — and must not invent either.
+function normaliseDestination(s: string): string {
+  return normaliseHelp(s);
+}
+// Carpooling (V3): the availability + limits check for one
+// person over one trip window. Availability is the caller's
+// OWN rows only (the conflict-check rule): the latest
+// deciding answer over [departure_at, arrival_at or
+// departure_at + 2h] — busy refuses, a newer free answer
+// covering the window clears it; when the group's
+// free_busy_stale flag is on, only fresh answers decide
+// (the conflictStatus rule); unknown (no deciding answer)
+// never blocks. Limits is the caller's OWN
+// max_travel_minutes against the trip duration in minutes,
+// when an arrival is given. Returns "busy" or
+// "over_limit" when the trip fails a check, else null.
+async function checkTripWindow(db: ReturnType<typeof createClient>, groupId: string, userId: string, departureAt: string, arrivalAt: string | null): Promise<"busy" | "over_limit" | null> {
+  const endMs = arrivalAt !== null ? Date.parse(arrivalAt) : Date.parse(departureAt) + CARPOOL_MATCH_WINDOW_MS;
+  const endAt = new Date(endMs).toISOString();
+  const rows = (await availabilityFor(db, groupId, [userId])) as AvailRow[];
+  const liveRows = (await featureEnabled(db, groupId, "free_busy_stale")) ? rows.filter((r) => isFreshAvail(r)) : rows;
+  if (memberWindowState(liveRows, departureAt, endAt) === "busy") return "busy";
+  if (arrivalAt !== null) {
+    const { data: limitsRow } = await db.from("private_limits").select("max_travel_minutes").eq("group_id", groupId).eq("user_id", userId).maybeSingle();
+    const max = (limitsRow as { max_travel_minutes: number | null } | null)?.max_travel_minutes ?? null;
+    if (max !== null && Math.floor((Date.parse(arrivalAt) - Date.parse(departureAt)) / 60000) > max) return "over_limit";
+  }
+  return null;
+}
+// Carpooling (V3): all live trips for one group, earliest
+// departure first. A trip is live while it is not
+// cancelled and its departure is still in the future —
+// liveness is computed, never stored, so no cron is needed.
+async function allLiveCarpoolTrips(db: ReturnType<typeof createClient>, groupId: string): Promise<CarpoolTripRow[]> {
+  const { data } = await db.from("carpool_trips").select("id,group_id,driver_id,destination,seats_total,departure_at,arrival_at,pickup_points,detour_note,created_at,updated_at,deleted_at").eq("group_id", groupId).is("deleted_at", null).gt("departure_at", new Date().toISOString()).order("departure_at", { ascending: true });
+  return ((data ?? []) as CarpoolTripRow[]);
+}
+// Carpooling (V3): all seat requests for a set of trips,
+// oldest first.
+async function allCarpoolSeatRequests(db: ReturnType<typeof createClient>, tripIds: string[]): Promise<CarpoolSeatRequestRow[]> {
+  if (tripIds.length === 0) return [];
+  const { data } = await db.from("carpool_seat_requests").select("id,trip_id,passenger_id,seats_needed,pickup_point,note,status,created_at,updated_at,responded_at").in("trip_id", tripIds).order("created_at", { ascending: true });
+  return ((data ?? []) as CarpoolSeatRequestRow[]);
+}
+// Carpooling (V3): accepted seats on a trip — the seats
+// already taken. A pending request reserves nothing.
+function carpoolSeatsTaken(requests: CarpoolSeatRequestRow[]): number {
+  return requests.filter((r) => r.status === "accepted").reduce((n, r) => n + r.seats_needed, 0);
+}
+// Carpooling (V3): the public shape of a trip — driver
+// name, destination, seats, times, pickup points. No ids
+// of any member, ever.
+function shapeCarpoolTrip(t: CarpoolTripRow, driverName: string | null, requests: CarpoolSeatRequestRow[]): { id: string; driver_name: string | null; destination: string; seats_total: number; seats_free: number; departure_at: string; arrival_at: string | null; pickup_points: string; detour_note: string | null; created_at: string } {
+  return { id: t.id, driver_name: driverName, destination: t.destination, seats_total: t.seats_total, seats_free: t.seats_total - carpoolSeatsTaken(requests), departure_at: t.departure_at, arrival_at: t.arrival_at, pickup_points: t.pickup_points, detour_note: t.detour_note, created_at: t.created_at };
+}
+// Shared errands (V3): parse a spending limit in dollars
+// (string or number) into integer cents, or null when
+// invalid. At most 2 decimals, $0.01-$10,000. String-based
+// conversion — never float cents — so 12.55 is exactly
+// 1255 and 1.005 is rejected, not rounded.
+function parseSpendingLimit(v: unknown): number | null {
+  let s: string;
+  if (typeof v === "number") {
+    if (!Number.isFinite(v)) return null;
+    s = String(v);
+  } else if (typeof v === "string") {
+    s = v.trim();
+  } else return null;
+  if (!/^\d+(\.\d{1,2})?$/.test(s)) return null;
+  const parts = s.split(".");
+  const whole = parts[0];
+  const frac = parts.length > 1 ? parts[1] : "";
+  const cents = Number(whole) * 100 + Number((frac + "00").slice(0, 2));
+  if (!Number.isSafeInteger(cents) || cents < 1 || cents > 1000000) return null;
+  return cents;
+}
+function shapeErrand(r: ErrandRow): { id: string; item: string; store: string; spending_limit_cents: number; substitutes: string | null; created_at: string; fulfilled_at: string | null } {
+  return { id: r.id, item: r.item, store: r.store, spending_limit_cents: r.spending_limit_cents, substitutes: r.substitutes, created_at: r.created_at, fulfilled_at: r.fulfilled_at };
+}
+// Shared errands (V3): all non-deleted errands for one group,
+// oldest first. "Live" is a computed property — fulfilled_at
+// null AND deleted_at null (the query already excludes
+// deleted rows) — so fulfilled errands stop matching, stop
+// counting toward the cap, and can never join a new run.
+async function allErrands(db: ReturnType<typeof createClient>, groupId: string): Promise<ErrandRow[]> {
+  const { data } = await db.from("errands").select("id,group_id,user_id,item,store,spending_limit_cents,substitutes,fulfilled_at,created_at,updated_at,deleted_at").eq("group_id", groupId).is("deleted_at", null).order("created_at", { ascending: true });
+  return ((data ?? []) as ErrandRow[]);
+}
+// Shared errands (V3): all runs for one group, newest first.
+async function allErrandRuns(db: ReturnType<typeof createClient>, groupId: string): Promise<ErrandRunRow[]> {
+  const { data } = await db.from("errand_runs").select("id,group_id,store,runner_id,status,created_at,updated_at,completed_at,cancelled_at").eq("group_id", groupId).order("created_at", { ascending: false });
+  return ((data ?? []) as ErrandRunRow[]);
+}
+// Shared errands (V3): all run items for the given runs,
+// oldest first (the order the runner listed the errands).
+async function allErrandRunItems(db: ReturnType<typeof createClient>, runIds: string[]): Promise<ErrandRunItemRow[]> {
+  if (runIds.length === 0) return [];
+  const { data } = await db.from("errand_run_items").select("id,run_id,errand_id,status,created_at,updated_at,responded_at").in("run_id", runIds).order("created_at", { ascending: true });
+  return ((data ?? []) as ErrandRunItemRow[]);
 }
 // Telegram reactive auto-reply (V3): one row per triggering
 // Telegram message. The wire shape carries the triggering
@@ -11512,6 +13064,2259 @@ async function pendingQueue(db: ReturnType<typeof createClient>, tok: TokenRow, 
       const match = data as HelpMatchRow;
       await db.from("audit_log").insert({ group_id: groupId, actor_id: tok.user_id, action: "help_match_confirmed", target_id: match.id, details: { request_id: requestId, offer_id: offerId, match_id: match.id } });
       return json({ match: { id: match.id, request_id: match.request_id, offer_id: match.offer_id, confirmed_at: match.confirmed_at } });
+    }
+    if (body.action === "add-errand") {
+      // Shared errands (V3): add one errand to the caller's
+      // OWN list for the group — what is needed (item 1-200
+      // chars), where it is bought (store label 1-100 chars),
+      // the most the runner may spend (spending_limit in
+      // dollars, string or number, at most 2 decimals,
+      // $0.01-$10,000 — parsed to integer cents server-side),
+      // and what is acceptable instead (substitutes, optional
+      // 1-200 chars). Any active member, Observer included —
+      // an errand is the owner's own data, like an interest
+      // or a help offer. A read-scope API token is refused
+      // 403: this is a write, and a read-scope token is
+      // refused on every write. Gated on the
+      // `shared_errands` flag, after permission, before
+      // validation. G14 post bucket. NO normalised-duplicate
+      // check (unlike help offers): each errand is a
+      // distinct need — two rows for "oat milk" at the same
+      // store are two separate needs. At most 20 live
+      // errands per person per group (400
+      // errand_limit_reached). Audited (errand_added, the
+      // errand id only — never item/store/substitutes text).
+      // Returns {errand} — the shaped row, 201.
+      const groupId = body.group_id;
+      if (typeof groupId !== "string" || !UUID_RE.test(groupId)) return json({ error: "invalid_group_id" }, 400);
+      const m = await requireMember(db, tok, groupId, false);
+      if (m instanceof Response) return m;
+      if (tok.kind === "api" && !(tok.scopes ?? []).includes("write")) return json({ error: "forbidden", detail: "this API token has read scope only" }, 403);
+      if (!(await featureEnabled(db, groupId, "shared_errands"))) return featureGate("shared_errands");
+      const item = typeof body.item === "string" ? body.item.trim() : "";
+      if (typeof body.item !== "string" || item === "" || item.length > 200) return json({ error: "invalid_errand_item", detail: "an errand item is 1-200 characters" }, 400);
+      const store = typeof body.store === "string" ? body.store.trim() : "";
+      if (typeof body.store !== "string" || store === "" || store.length > 100) return json({ error: "invalid_errand_store", detail: "a store label is 1-100 characters" }, 400);
+      const limitCents = parseSpendingLimit(body.spending_limit);
+      if (limitCents === null) return json({ error: "invalid_spending_limit", detail: "a spending limit is a dollar amount with at most 2 decimals, $0.01-$10,000" }, 400);
+      let substitutes: string | null = null;
+      if (body.substitutes !== undefined && body.substitutes !== null) {
+        if (typeof body.substitutes !== "string") return json({ error: "invalid_errand_substitutes", detail: "substitutes is 1-200 characters" }, 400);
+        const s = body.substitutes.trim();
+        if (s === "" || s.length > 200) return json({ error: "invalid_errand_substitutes", detail: "substitutes is 1-200 characters" }, 400);
+        substitutes = s;
+      }
+      const errands = await allErrands(db, groupId);
+      const liveMine = errands.filter((e) => e.user_id === tok.user_id && e.fulfilled_at === null);
+      if (liveMine.length >= ERRAND_MAX_LIVE) return json({ error: "errand_limit_reached", detail: "a person can have at most 20 live errands per group — remove one first" }, 400);
+      const postLimited = await checkRateLimit(db, `bp:post:u:${tok.user_id}:g:${groupId}`, RATE_LIMITS.post, "posts", { groupId, actorId: tok.user_id });
+      if (postLimited) return postLimited;
+      const { data, error } = await db.from("errands").insert({ group_id: groupId, user_id: tok.user_id, item, store, spending_limit_cents: limitCents, substitutes }).select().single();
+      if (error || !data) return json({ error: "errand_failed" }, 400);
+      await db.from("audit_log").insert({ group_id: groupId, actor_id: tok.user_id, action: "errand_added", target_id: (data as ErrandRow).id, details: { errand_id: (data as ErrandRow).id } });
+      return json({ errand: shapeErrand(data as ErrandRow) }, 201);
+    }
+    if (body.action === "remove-errand") {
+      // Shared errands (V3): remove one live errand from the
+      // caller's OWN list (soft-delete). Own row only — an
+      // Owner can never learn another member's errand id
+      // (list-errands returns own rows only), so Owner/Admin
+      // removal of another's errand is unreachable by
+      // design. A missing, already-removed, or not-own
+      // errand is 404 errand_not_found (never distinguish
+      // "not yours" from "not there" — the id alone must not
+      // leak another member's errands). Removing an errand
+      // covered by a proposed run leaves its run item pending
+      // but un-acceptable (accept checks the errand is still
+      // live), and list-runs hides it. Gated on the
+      // `shared_errands` flag. Post bucket (G14). Audited
+      // (errand_removed, the errand id only). Returns
+      // {removed: true}.
+      const errandId = body.errand_id;
+      if (typeof errandId !== "string" || !UUID_RE.test(errandId)) return json({ error: "invalid_errand_id" }, 400);
+      const { data: row } = await db.from("errands").select("id,group_id,user_id,deleted_at").eq("id", errandId).maybeSingle();
+      if (!row || (row as ErrandRow).deleted_at !== null) return json({ error: "errand_not_found" }, 404);
+      const groupId = (row as ErrandRow).group_id;
+      const m = await requireMember(db, tok, groupId, false);
+      if (m instanceof Response) return m;
+      if (tok.kind === "api" && !(tok.scopes ?? []).includes("write")) return json({ error: "forbidden", detail: "this API token has read scope only" }, 403);
+      if (!(await featureEnabled(db, groupId, "shared_errands"))) return featureGate("shared_errands");
+      if ((row as ErrandRow).user_id !== tok.user_id) return json({ error: "errand_not_found" }, 404);
+      const postLimited = await checkRateLimit(db, `bp:post:u:${tok.user_id}:g:${groupId}`, RATE_LIMITS.post, "posts", { groupId, actorId: tok.user_id });
+      if (postLimited) return postLimited;
+      const { error } = await db.from("errands").update({ deleted_at: new Date().toISOString(), updated_at: new Date().toISOString() }).eq("id", errandId).is("deleted_at", null);
+      if (error) return json({ error: "errand_remove_failed" }, 400);
+      await db.from("audit_log").insert({ group_id: groupId, actor_id: tok.user_id, action: "errand_removed", target_id: errandId, details: { errand_id: errandId } });
+      return json({ removed: true });
+    }
+    if (body.action === "list-errands") {
+      // Shared errands (V3), read-only: the caller's OWN live
+      // errands (each with matching_count — how many OTHER
+      // members' live errands sit at the same normalised
+      // store), the matching errands from others (item +
+      // store + limit + substitutes + errand_id +
+      // my_errand_id — the caller's oldest live errand at
+      // that store — but NEVER the owner's name or id), and
+      // the caller's fulfilled errands (with the runner's
+      // name + completed_at — the arrangement already
+      // happened). Any active member incl. Observer. Gated
+      // on the `shared_errands` flag, after permission,
+      // before the query. Not rate-limited: reads are not
+      // limited (G14). Privacy is the feature, adapted: a
+      // runner must see WHAT to buy, so matching errands
+      // carry the item text — but never WHO asked. Own
+      // errands are ordered by created_at asc; matching
+      // errands by created_at asc (the longest-waiting need
+      // first); fulfilled errands newest first.
+      const groupId = body.group_id;
+      if (typeof groupId !== "string" || !UUID_RE.test(groupId)) return json({ error: "invalid_group_id" }, 400);
+      const m = await requireMember(db, tok, groupId, false);
+      if (m instanceof Response) return m;
+      if (!(await featureEnabled(db, groupId, "shared_errands"))) return featureGate("shared_errands");
+      const errands = await allErrands(db, groupId);
+      const live = errands.filter((e) => e.fulfilled_at === null);
+      const mine = live.filter((e) => e.user_id === tok.user_id);
+      const others = live.filter((e) => e.user_id !== tok.user_id);
+      const myStores = new Set(mine.map((e) => normaliseStore(e.store)));
+      const errandsOut = mine.map((e) => ({
+        ...shapeErrand(e),
+        matching_count: others.filter((o) => normaliseStore(o.store) === normaliseStore(e.store)).length,
+      }));
+      const matchingOut = others
+        .filter((o) => myStores.has(normaliseStore(o.store)))
+        .map((o) => {
+          const mineAt = mine.filter((e) => normaliseStore(e.store) === normaliseStore(o.store)).sort((a, b) => a.created_at.localeCompare(b.created_at))[0];
+          return { errand_id: o.id, item: o.item, store: o.store, spending_limit_cents: o.spending_limit_cents, substitutes: o.substitutes, my_errand_id: mineAt ? mineAt.id : null, created_at: o.created_at };
+        });
+      const fulfilledMine = errands.filter((e) => e.user_id === tok.user_id && e.fulfilled_at !== null).sort((a, b) => (b.fulfilled_at ?? "").localeCompare(a.fulfilled_at ?? ""));
+      let fulfilledOut: { id: string; item: string; store: string; spending_limit_cents: number; substitutes: string | null; created_at: string; fulfilled_at: string | null; runner_name: string | null; completed_at: string | null }[] = [];
+      if (fulfilledMine.length > 0) {
+        const runs = await allErrandRuns(db, groupId);
+        const items = await allErrandRunItems(db, runs.map((r) => r.id));
+        const runById = new Map(runs.map((r) => [r.id, r]));
+        const runnerIds = [...new Set(fulfilledMine.map((e) => {
+          const it = items.find((x) => x.errand_id === e.id && x.status === "accepted");
+          const run = it ? runById.get(it.run_id) : undefined;
+          return run ? run.runner_id : null;
+        }).filter((x): x is string => typeof x === "string"))];
+        const names = runnerIds.length > 0 ? await fetchNames(db, runnerIds) : new Map<string, string>();
+        fulfilledOut = fulfilledMine.map((e) => {
+          const it = items.find((x) => x.errand_id === e.id && x.status === "accepted");
+          const run = it ? runById.get(it.run_id) : undefined;
+          return { ...shapeErrand(e), runner_name: run ? (names.get(run.runner_id) ?? null) : null, completed_at: run ? run.completed_at : null };
+        });
+      }
+      return json({ group_id: groupId, errands: errandsOut, matching_errands: matchingOut, fulfilled_errands: fulfilledOut });
+    }
+    if (body.action === "propose-run") {
+      // Shared errands (V3): propose a pickup/delivery run to
+      // a store, covering a list of OTHER members' errands.
+      // Active WRITER only — an Observer can list errands
+      // and accept a run covering their own errand, but
+      // cannot offer to run for others (the propose-swap
+      // writer precedent). Gated on the `shared_errands`
+      // flag, after permission, before validation. G14 post
+      // bucket. errand_ids is 1-20 distinct UUIDs (400
+      // invalid_errand_ids); the store is 1-100 chars (400
+      // invalid_run_store). Each covered errand must be
+      // live, in this group, another member's, and
+      // store-normalised-matching the run's store — any
+      // failure is 404 run_errand_not_found, never
+      // distinguishing the cases (the ids alone must not
+      // leak who listed what where). Audited (run_proposed,
+      // the run id only — never item/store text). Returns
+      // {run} (201) with the covered errand ids, all
+      // pending.
+      const groupId = body.group_id;
+      if (typeof groupId !== "string" || !UUID_RE.test(groupId)) return json({ error: "invalid_group_id" }, 400);
+      const m = await requireMember(db, tok, groupId, true);
+      if (m instanceof Response) return m;
+      if (!(await featureEnabled(db, groupId, "shared_errands"))) return featureGate("shared_errands");
+      const store = typeof body.store === "string" ? body.store.trim() : "";
+      if (typeof body.store !== "string" || store === "" || store.length > 100) return json({ error: "invalid_run_store", detail: "a run store is 1-100 characters" }, 400);
+      const ids = body.errand_ids;
+      if (!Array.isArray(ids) || ids.length === 0 || ids.length > 20 || ids.some((x) => typeof x !== "string" || !UUID_RE.test(x)) || new Set(ids).size !== ids.length) return json({ error: "invalid_errand_ids", detail: "errand_ids is 1-20 distinct errand ids" }, 400);
+      const errands = await allErrands(db, groupId);
+      const byId = new Map(errands.map((e) => [e.id, e]));
+      const bad = (ids as string[]).some((id) => {
+        const e = byId.get(id);
+        return !e || e.user_id === tok.user_id || e.fulfilled_at !== null || normaliseStore(e.store) !== normaliseStore(store);
+      });
+      if (bad) return json({ error: "run_errand_not_found", detail: "every covered errand must be live, in this group, another member's, and at the run's store" }, 404);
+      const postLimited = await checkRateLimit(db, `bp:post:u:${tok.user_id}:g:${groupId}`, RATE_LIMITS.post, "posts", { groupId, actorId: tok.user_id });
+      if (postLimited) return postLimited;
+      const { data: run, error } = await db.from("errand_runs").insert({ group_id: groupId, store, runner_id: tok.user_id, status: "proposed" }).select().single();
+      if (error || !run) return json({ error: "run_failed" }, 400);
+      const runRow = run as ErrandRunRow;
+      const { error: itemsError } = await db.from("errand_run_items").insert((ids as string[]).map((id) => ({ run_id: runRow.id, errand_id: id, status: "pending" })));
+      if (itemsError) {
+        await db.from("errand_runs").delete().eq("id", runRow.id);
+        return json({ error: "run_failed" }, 400);
+      }
+      await db.from("audit_log").insert({ group_id: groupId, actor_id: tok.user_id, action: "run_proposed", target_id: runRow.id, details: { run_id: runRow.id } });
+      return json({ run: { id: runRow.id, store: runRow.store, status: runRow.status, created_at: runRow.created_at, items: (ids as string[]).map((id) => ({ errand_id: id, status: "pending" })) } }, 201);
+    }
+    if (body.action === "accept-run") {
+      // Shared errands (V3): ONLY the errand's owner accepts
+      // a run covering their errand — the owner confirms
+      // before any arrangement is made (the help-matching
+      // confirm gate). The run must be proposed (a closed
+      // run is 409 run_closed); the item must be pending for
+      // this run and the errand still live and the caller's
+      // own — anything else is 404 run_item_not_found,
+      // never distinguishing the cases. Accepting picks ONE
+      // runner: the errand is declined in every OTHER
+      // proposed run (a pending item in a completed or
+      // cancelled run is frozen history and stays pending —
+      // only proposed runs change — so the owner can switch
+      // runners by accepting the new run). Gated on the
+      // `shared_errands` flag. Post bucket (G14). Audited
+      // (run_accepted, run + errand ids only). Returns
+      // {item}.
+      const runId = body.run_id;
+      const errandId = body.errand_id;
+      if (typeof runId !== "string" || !UUID_RE.test(runId)) return json({ error: "invalid_run_id" }, 400);
+      if (typeof errandId !== "string" || !UUID_RE.test(errandId)) return json({ error: "invalid_errand_id" }, 400);
+      const { data: itemRow } = await db.from("errand_run_items").select("id,run_id,errand_id,status").eq("run_id", runId).eq("errand_id", errandId).maybeSingle();
+      if (!itemRow) return json({ error: "run_item_not_found" }, 404);
+      const { data: runRow } = await db.from("errand_runs").select("id,group_id,store,runner_id,status").eq("id", runId).maybeSingle();
+      if (!runRow) return json({ error: "run_item_not_found" }, 404);
+      const groupId = (runRow as ErrandRunRow).group_id;
+      const m = await requireMember(db, tok, groupId, false);
+      if (m instanceof Response) return m;
+      if (tok.kind === "api" && !(tok.scopes ?? []).includes("write")) return json({ error: "forbidden", detail: "this API token has read scope only" }, 403);
+      if (!(await featureEnabled(db, groupId, "shared_errands"))) return featureGate("shared_errands");
+      if ((runRow as ErrandRunRow).status !== "proposed") return json({ error: "run_closed", detail: "this run is no longer open" }, 409);
+      if ((itemRow as ErrandRunItemRow).status !== "pending") return json({ error: "run_item_not_found" }, 404);
+      const { data: errandRow } = await db.from("errands").select("id,user_id,deleted_at,fulfilled_at").eq("id", errandId).maybeSingle();
+      if (!errandRow || (errandRow as ErrandRow).user_id !== tok.user_id || (errandRow as ErrandRow).deleted_at !== null || (errandRow as ErrandRow).fulfilled_at !== null) return json({ error: "run_item_not_found" }, 404);
+      const postLimited = await checkRateLimit(db, `bp:post:u:${tok.user_id}:g:${groupId}`, RATE_LIMITS.post, "posts", { groupId, actorId: tok.user_id });
+      if (postLimited) return postLimited;
+      const now = new Date().toISOString();
+      const { error: updError } = await db.from("errand_run_items").update({ status: "accepted", responded_at: now, updated_at: now }).eq("id", (itemRow as ErrandRunItemRow).id).eq("status", "pending");
+      if (updError) return json({ error: "run_accept_failed" }, 400);
+      const { data: otherItems } = await db.from("errand_run_items").select("id,run_id").eq("errand_id", errandId).eq("status", "pending");
+      if (otherItems && (otherItems as ErrandRunItemRow[]).length > 0) {
+        const { data: otherRuns } = await db.from("errand_runs").select("id,status").in("id", (otherItems as ErrandRunItemRow[]).map((x) => x.run_id));
+        const proposedIds = new Set(((otherRuns ?? []) as ErrandRunRow[]).filter((r) => r.status === "proposed").map((r) => r.id));
+        const toDecline = (otherItems as ErrandRunItemRow[]).filter((x) => proposedIds.has(x.run_id) && x.run_id !== runId).map((x) => x.id);
+        if (toDecline.length > 0) await db.from("errand_run_items").update({ status: "declined", responded_at: now, updated_at: now }).in("id", toDecline);
+      }
+      await db.from("audit_log").insert({ group_id: groupId, actor_id: tok.user_id, action: "run_accepted", target_id: runId, details: { run_id: runId, errand_id: errandId } });
+      return json({ item: { id: (itemRow as ErrandRunItemRow).id, run_id: runId, errand_id: errandId, status: "accepted", responded_at: now } });
+    }
+    if (body.action === "decline-run") {
+      // Shared errands (V3): ONLY the errand's owner declines
+      // a run covering their errand — same guards as
+      // accept-run (run proposed else 409 run_closed; item
+      // pending, errand live and the caller's own, else 404
+      // run_item_not_found, never distinguishing). Declining
+      // leaves the errand open for another runner. Gated on
+      // the `shared_errands` flag. Post bucket (G14).
+      // Audited (run_declined, run + errand ids only).
+      // Returns {item}.
+      const runId = body.run_id;
+      const errandId = body.errand_id;
+      if (typeof runId !== "string" || !UUID_RE.test(runId)) return json({ error: "invalid_run_id" }, 400);
+      if (typeof errandId !== "string" || !UUID_RE.test(errandId)) return json({ error: "invalid_errand_id" }, 400);
+      const { data: itemRow } = await db.from("errand_run_items").select("id,run_id,errand_id,status").eq("run_id", runId).eq("errand_id", errandId).maybeSingle();
+      if (!itemRow) return json({ error: "run_item_not_found" }, 404);
+      const { data: runRow } = await db.from("errand_runs").select("id,group_id,store,runner_id,status").eq("id", runId).maybeSingle();
+      if (!runRow) return json({ error: "run_item_not_found" }, 404);
+      const groupId = (runRow as ErrandRunRow).group_id;
+      const m = await requireMember(db, tok, groupId, false);
+      if (m instanceof Response) return m;
+      if (tok.kind === "api" && !(tok.scopes ?? []).includes("write")) return json({ error: "forbidden", detail: "this API token has read scope only" }, 403);
+      if (!(await featureEnabled(db, groupId, "shared_errands"))) return featureGate("shared_errands");
+      if ((runRow as ErrandRunRow).status !== "proposed") return json({ error: "run_closed", detail: "this run is no longer open" }, 409);
+      if ((itemRow as ErrandRunItemRow).status !== "pending") return json({ error: "run_item_not_found" }, 404);
+      const { data: errandRow } = await db.from("errands").select("id,user_id,deleted_at,fulfilled_at").eq("id", errandId).maybeSingle();
+      if (!errandRow || (errandRow as ErrandRow).user_id !== tok.user_id || (errandRow as ErrandRow).deleted_at !== null || (errandRow as ErrandRow).fulfilled_at !== null) return json({ error: "run_item_not_found" }, 404);
+      const postLimited = await checkRateLimit(db, `bp:post:u:${tok.user_id}:g:${groupId}`, RATE_LIMITS.post, "posts", { groupId, actorId: tok.user_id });
+      if (postLimited) return postLimited;
+      const now = new Date().toISOString();
+      const { error: updError } = await db.from("errand_run_items").update({ status: "declined", responded_at: now, updated_at: now }).eq("id", (itemRow as ErrandRunItemRow).id).eq("status", "pending");
+      if (updError) return json({ error: "run_decline_failed" }, 400);
+      await db.from("audit_log").insert({ group_id: groupId, actor_id: tok.user_id, action: "run_declined", target_id: runId, details: { run_id: runId, errand_id: errandId } });
+      return json({ item: { id: (itemRow as ErrandRunItemRow).id, run_id: runId, errand_id: errandId, status: "declined", responded_at: now } });
+    }
+    if (body.action === "cancel-run") {
+      // Shared errands (V3): cancel a proposed run — the
+      // runner cancels their own run, or the group
+      // Owner/Admin cancels any proposed run (a run nobody
+      // is doing should not linger). Anyone else is 404
+      // run_not_found (never distinguish "not yours" from
+      // "not there"). A closed run is 409 run_closed — the
+      // status check sits before the permission check, so a
+      // non-runner cancelling a closed run gets 409, not
+      // 404. Gated on the `shared_errands` flag. Post bucket
+      // (G14). Audited (run_cancelled, the run id only).
+      // Returns {run}.
+      const runId = body.run_id;
+      if (typeof runId !== "string" || !UUID_RE.test(runId)) return json({ error: "invalid_run_id" }, 400);
+      const { data: runRow } = await db.from("errand_runs").select("id,group_id,runner_id,status").eq("id", runId).maybeSingle();
+      if (!runRow) return json({ error: "run_not_found" }, 404);
+      const groupId = (runRow as ErrandRunRow).group_id;
+      const m = await requireMember(db, tok, groupId, false);
+      if (m instanceof Response) return m;
+      if (tok.kind === "api" && !(tok.scopes ?? []).includes("write")) return json({ error: "forbidden", detail: "this API token has read scope only" }, 403);
+      if (!(await featureEnabled(db, groupId, "shared_errands"))) return featureGate("shared_errands");
+      if ((runRow as ErrandRunRow).status !== "proposed") return json({ error: "run_closed", detail: "this run is no longer open" }, 409);
+      if ((runRow as ErrandRunRow).runner_id !== tok.user_id && m.role !== "Owner" && m.role !== "Admin") return json({ error: "run_not_found" }, 404);
+      const postLimited = await checkRateLimit(db, `bp:post:u:${tok.user_id}:g:${groupId}`, RATE_LIMITS.post, "posts", { groupId, actorId: tok.user_id });
+      if (postLimited) return postLimited;
+      const now = new Date().toISOString();
+      const { error } = await db.from("errand_runs").update({ status: "cancelled", cancelled_at: now, updated_at: now }).eq("id", runId).eq("status", "proposed");
+      if (error) return json({ error: "run_cancel_failed" }, 400);
+      await db.from("audit_log").insert({ group_id: groupId, actor_id: tok.user_id, action: "run_cancelled", target_id: runId, details: { run_id: runId } });
+      return json({ run: { id: runId, status: "cancelled", cancelled_at: now } });
+    }
+    if (body.action === "list-runs") {
+      // Shared errands (V3), read-only: the runs the caller
+      // proposed (with covered items + per-item status; the
+      // owner name is null until that owner accepts — the
+      // runner sees WHAT to buy, never WHO asked, until the
+      // accept) and the runs covering the caller's errands
+      // (with the runner's name — the runner is offering —
+      // + status, showing ONLY the caller's own items; other
+      // members' errands in the same run are not the
+      // caller's to see). A run whose covered errands were
+      // all removed hides those items (a dead errand never
+      // renders), and a covering run with no live items of
+      // the caller left is hidden entirely. Any active
+      // member incl. Observer. NOT gated on the
+      // `shared_errands` flag — the swaps/handovers
+      // precedent: the group must always see the runs it
+      // agreed. Not rate-limited: reads are not limited
+      // (G14). Runs are newest first; items in the order the
+      // runner listed them.
+      const groupId = body.group_id;
+      if (typeof groupId !== "string" || !UUID_RE.test(groupId)) return json({ error: "invalid_group_id" }, 400);
+      const m = await requireMember(db, tok, groupId, false);
+      if (m instanceof Response) return m;
+      const errands = await allErrands(db, groupId);
+      const errandById = new Map(errands.map((e) => [e.id, e]));
+      const runs = await allErrandRuns(db, groupId);
+      const items = await allErrandRunItems(db, runs.map((r) => r.id));
+      const itemsByRun = new Map<string, ErrandRunItemRow[]>();
+      for (const it of items) {
+        const list = itemsByRun.get(it.run_id) ?? [];
+        list.push(it);
+        itemsByRun.set(it.run_id, list);
+      }
+      const runnerIds = [...new Set(runs.map((r) => r.runner_id))];
+      const runnerNames = runnerIds.length > 0 ? await fetchNames(db, runnerIds) : new Map<string, string>();
+      const acceptedOwnerIds = [...new Set(items.filter((it) => it.status === "accepted").map((it) => errandById.get(it.errand_id)?.user_id).filter((x): x is string => typeof x === "string"))];
+      const ownerNames = acceptedOwnerIds.length > 0 ? await fetchNames(db, acceptedOwnerIds) : new Map<string, string>();
+      const shapeRun = (r: ErrandRunRow, mine: boolean) => {
+        const out: { errand_id: string; item: string; store: string; spending_limit_cents: number; substitutes: string | null; status: string; owner_name: string | null }[] = [];
+        for (const it of itemsByRun.get(r.id) ?? []) {
+          const e = errandById.get(it.errand_id);
+          if (!e) continue;
+          if (!mine && e.user_id !== tok.user_id) continue;
+          out.push({ errand_id: e.id, item: e.item, store: e.store, spending_limit_cents: e.spending_limit_cents, substitutes: e.substitutes, status: it.status, owner_name: it.status === "accepted" ? (ownerNames.get(e.user_id) ?? null) : null });
+        }
+        return { id: r.id, store: r.store, runner_name: runnerNames.get(r.runner_id) ?? null, status: r.status, created_at: r.created_at, completed_at: r.completed_at, cancelled_at: r.cancelled_at, items: out };
+      };
+      const myRuns = runs.filter((r) => r.runner_id === tok.user_id).map((r) => shapeRun(r, true));
+      const coveringMe = runs.filter((r) => r.runner_id !== tok.user_id && (itemsByRun.get(r.id) ?? []).some((it) => {
+        const e = errandById.get(it.errand_id);
+        return e !== undefined && e.user_id === tok.user_id;
+      })).map((r) => shapeRun(r, false));
+      return json({ group_id: groupId, my_runs: myRuns, runs_covering_me: coveringMe });
+    }
+    if (body.action === "complete-run") {
+      // Shared errands (V3): ONLY the runner completes their
+      // proposed run — the trip happened. Completing marks
+      // the run completed and sets fulfilled_at on its
+      // ACCEPTED errands (pending items' errands stay open —
+      // the owner never answered — and declined items stay
+      // declined). Anyone else is 404 run_not_found; a
+      // closed run is 409 run_closed. Gated on the
+      // `shared_errands` flag. Post bucket (G14). Audited
+      // (run_completed, the run id only). Returns {run}.
+      const runId = body.run_id;
+      if (typeof runId !== "string" || !UUID_RE.test(runId)) return json({ error: "invalid_run_id" }, 400);
+      const { data: runRow } = await db.from("errand_runs").select("id,group_id,runner_id,status").eq("id", runId).maybeSingle();
+      if (!runRow) return json({ error: "run_not_found" }, 404);
+      const groupId = (runRow as ErrandRunRow).group_id;
+      const m = await requireMember(db, tok, groupId, false);
+      if (m instanceof Response) return m;
+      if (tok.kind === "api" && !(tok.scopes ?? []).includes("write")) return json({ error: "forbidden", detail: "this API token has read scope only" }, 403);
+      if (!(await featureEnabled(db, groupId, "shared_errands"))) return featureGate("shared_errands");
+      if ((runRow as ErrandRunRow).runner_id !== tok.user_id) return json({ error: "run_not_found" }, 404);
+      if ((runRow as ErrandRunRow).status !== "proposed") return json({ error: "run_closed", detail: "this run is no longer open" }, 409);
+      const postLimited = await checkRateLimit(db, `bp:post:u:${tok.user_id}:g:${groupId}`, RATE_LIMITS.post, "posts", { groupId, actorId: tok.user_id });
+      if (postLimited) return postLimited;
+      const now = new Date().toISOString();
+      const { error } = await db.from("errand_runs").update({ status: "completed", completed_at: now, updated_at: now }).eq("id", runId).eq("status", "proposed");
+      if (error) return json({ error: "run_complete_failed" }, 400);
+      const { data: acceptedItems } = await db.from("errand_run_items").select("errand_id").eq("run_id", runId).eq("status", "accepted");
+      const acceptedIds = ((acceptedItems ?? []) as { errand_id: string }[]).map((x) => x.errand_id);
+      if (acceptedIds.length > 0) await db.from("errands").update({ fulfilled_at: now, updated_at: now }).in("id", acceptedIds).is("fulfilled_at", null);
+      await db.from("audit_log").insert({ group_id: groupId, actor_id: tok.user_id, action: "run_completed", target_id: runId, details: { run_id: runId } });
+      return json({ run: { id: runId, status: "completed", completed_at: now } });
+    }
+
+    if (body.action === "offer-trip") {
+      // Carpooling (V3): any active writer declares a trip —
+      // a destination label (free text, 1-100 chars), seats
+      // offered (1-8), a future departure, an optional
+      // arrival (after departure when given), pickup points
+      // (free text, 1-500 chars) and an optional detour note
+      // (1-200 chars). At most 5 live trips per driver per
+      // group (400 carpool_trip_limit_reached). The trip is
+      // checked against the driver's own availability over
+      // the trip window (409 carpool_driver_busy) and the
+      // driver's own travel limit when an arrival is given
+      // (409 carpool_exceeds_travel_limit). Gated on the
+      // `carpooling` flag. Post bucket (G14). Audit
+      // trip_offered (the trip id only). Returns {trip} (201).
+      const groupId = body.group_id;
+      if (typeof groupId !== "string" || !UUID_RE.test(groupId)) return json({ error: "invalid_group_id" }, 400);
+      const m = await requireMember(db, tok, groupId, true);
+      if (m instanceof Response) return m;
+      if (tok.kind === "api" && !(tok.scopes ?? []).includes("write")) return json({ error: "forbidden", detail: "this API token has read scope only" }, 403);
+      if (!(await featureEnabled(db, groupId, "carpooling"))) return featureGate("carpooling");
+      const destination = typeof body.destination === "string" ? body.destination.trim() : "";
+      if (destination.length < 1 || destination.length > 100) return json({ error: "invalid_carpool_destination", detail: "destination must be 1-100 characters" }, 400);
+      const seatsTotal = body.seats_total;
+      if (typeof seatsTotal !== "number" || !Number.isInteger(seatsTotal) || seatsTotal < 1 || seatsTotal > CARPOOL_MAX_SEATS) return json({ error: "invalid_carpool_seats", detail: "seats_total must be a whole number, 1 to 8" }, 400);
+      const depMs = typeof body.departure_at === "string" ? Date.parse(body.departure_at) : NaN;
+      if (isNaN(depMs) || depMs <= Date.now()) return json({ error: "invalid_carpool_departure", detail: "departure_at must be a future time" }, 400);
+      const departureAt = new Date(depMs).toISOString();
+      let arrivalAt: string | null = null;
+      if (body.arrival_at !== undefined && body.arrival_at !== null) {
+        const arrMs = typeof body.arrival_at === "string" ? Date.parse(body.arrival_at) : NaN;
+        if (isNaN(arrMs) || arrMs <= depMs) return json({ error: "invalid_carpool_arrival", detail: "arrival_at must be after departure_at" }, 400);
+        arrivalAt = new Date(arrMs).toISOString();
+      }
+      const pickupPoints = typeof body.pickup_points === "string" ? body.pickup_points.trim() : "";
+      if (pickupPoints.length < 1 || pickupPoints.length > 500) return json({ error: "invalid_carpool_pickup_points", detail: "pickup_points must be 1-500 characters" }, 400);
+      let detourNote: string | null = null;
+      if (body.detour_note !== undefined && body.detour_note !== null) {
+        if (typeof body.detour_note !== "string") return json({ error: "invalid_carpool_detour", detail: "detour_note must be 1-200 characters" }, 400);
+        const d = body.detour_note.trim();
+        if (d.length < 1 || d.length > 200) return json({ error: "invalid_carpool_detour", detail: "detour_note must be 1-200 characters" }, 400);
+        detourNote = d;
+      }
+      const refusal = await checkTripWindow(db, groupId, tok.user_id, departureAt, arrivalAt);
+      if (refusal === "busy") return json({ error: "carpool_driver_busy", detail: "your free/busy answer covers this trip window" }, 409);
+      if (refusal === "over_limit") return json({ error: "carpool_exceeds_travel_limit", detail: "this trip is longer than your travel limit" }, 409);
+      const { data: live } = await db.from("carpool_trips").select("id").eq("group_id", groupId).eq("driver_id", tok.user_id).is("deleted_at", null).gt("departure_at", new Date().toISOString());
+      if (((live ?? []) as { id: string }[]).length >= CARPOOL_MAX_LIVE_TRIPS) return json({ error: "carpool_trip_limit_reached", detail: "at most 5 live trips per driver per group" }, 400);
+      const postLimited = await checkRateLimit(db, `bp:post:u:${tok.user_id}:g:${groupId}`, RATE_LIMITS.post, "posts", { groupId, actorId: tok.user_id });
+      if (postLimited) return postLimited;
+      const { data: inserted, error } = await db.from("carpool_trips").insert({ group_id: groupId, driver_id: tok.user_id, destination, seats_total: seatsTotal, departure_at: departureAt, arrival_at: arrivalAt, pickup_points: pickupPoints, detour_note: detourNote }).select("id,group_id,driver_id,destination,seats_total,departure_at,arrival_at,pickup_points,detour_note,created_at,updated_at,deleted_at").single();
+      if (error || !inserted) return json({ error: "carpool_trip_create_failed" }, 400);
+      const trip = inserted as CarpoolTripRow;
+      const driverNames = await fetchNames(db, [tok.user_id]);
+      await db.from("audit_log").insert({ group_id: groupId, actor_id: tok.user_id, action: "trip_offered", target_id: trip.id, details: { trip_id: trip.id } });
+      return json({ trip: shapeCarpoolTrip(trip, driverNames.get(tok.user_id) ?? null, []) }, 201);
+    }
+    if (body.action === "cancel-trip") {
+      // Carpooling (V3): the driver cancels their own live
+      // trip, or the group Owner/Admin cancels any live
+      // trip. A cancelled trip is closed: its open seat
+      // requests can no longer be accepted. Anyone else is
+      // 404 carpool_trip_not_found; a cancelled trip is 409
+      // carpool_trip_closed; a departed trip is 409
+      // carpool_trip_departed. Gated on the `carpooling`
+      // flag. Post bucket (G14). Audit trip_cancelled (the
+      // trip id only). Returns {trip}.
+      const tripId = body.trip_id;
+      if (typeof tripId !== "string" || !UUID_RE.test(tripId)) return json({ error: "invalid_carpool_trip_id" }, 400);
+      const { data: tripRow } = await db.from("carpool_trips").select("id,group_id,driver_id,destination,seats_total,departure_at,arrival_at,pickup_points,detour_note,created_at,updated_at,deleted_at").eq("id", tripId).maybeSingle();
+      if (!tripRow) return json({ error: "carpool_trip_not_found" }, 404);
+      const trip = tripRow as CarpoolTripRow;
+      const groupId = trip.group_id;
+      const m = await requireMember(db, tok, groupId, false);
+      if (m instanceof Response) return m;
+      if (tok.kind === "api" && !(tok.scopes ?? []).includes("write")) return json({ error: "forbidden", detail: "this API token has read scope only" }, 403);
+      if (!(await featureEnabled(db, groupId, "carpooling"))) return featureGate("carpooling");
+      const isOwnerOrAdmin = m.role === "Owner" || m.role === "Admin";
+      if (trip.driver_id !== tok.user_id && !isOwnerOrAdmin) return json({ error: "carpool_trip_not_found" }, 404);
+      if (trip.deleted_at !== null) return json({ error: "carpool_trip_closed", detail: "this trip is already cancelled" }, 409);
+      if (Date.parse(trip.departure_at) <= Date.now()) return json({ error: "carpool_trip_departed", detail: "this trip has already departed" }, 409);
+      const postLimited = await checkRateLimit(db, `bp:post:u:${tok.user_id}:g:${groupId}`, RATE_LIMITS.post, "posts", { groupId, actorId: tok.user_id });
+      if (postLimited) return postLimited;
+      const now = new Date().toISOString();
+      const { error } = await db.from("carpool_trips").update({ deleted_at: now, updated_at: now }).eq("id", tripId).is("deleted_at", null);
+      if (error) return json({ error: "carpool_trip_cancel_failed" }, 400);
+      await db.from("audit_log").insert({ group_id: groupId, actor_id: tok.user_id, action: "trip_cancelled", target_id: tripId, details: { trip_id: tripId } });
+      return json({ trip: { id: tripId, status: "cancelled", cancelled_at: now } });
+    }
+    if (body.action === "list-trips") {
+      // Carpooling (V3), read-only: the group's live trips.
+      // my_trips — the caller's own live trips, each with
+      // seats_free, matching_count (other members' trips
+      // with the same normalised destination departing
+      // within 2 hours) and seat_requests (passenger name +
+      // seats + pickup point + note + status — the driver
+      // sees who asked, because the passenger chose this
+      // driver). trips — other members' live trips, each
+      // with driver_name, seats_free, my_request (the
+      // caller's own live request on that trip, if any) and
+      // pending_count / accepted_count (counts only — never
+      // who asked). matching_trips — other members' trips
+      // matching any of the caller's own trips, each with
+      // my_trip_id. Any active member incl. Observer. NOT
+      // gated on the `carpooling` flag — the
+      // swaps/handovers/list-runs precedent: the group must
+      // always see the trips it agreed. Not rate-limited:
+      // reads are not limited (G14).
+      const groupId = body.group_id;
+      if (typeof groupId !== "string" || !UUID_RE.test(groupId)) return json({ error: "invalid_group_id" }, 400);
+      const m = await requireMember(db, tok, groupId, false);
+      if (m instanceof Response) return m;
+      const trips = await allLiveCarpoolTrips(db, groupId);
+      const requests = await allCarpoolSeatRequests(db, trips.map((t) => t.id));
+      const reqByTrip = new Map<string, CarpoolSeatRequestRow[]>();
+      for (const r of requests) {
+        const list = reqByTrip.get(r.trip_id) ?? [];
+        list.push(r);
+        reqByTrip.set(r.trip_id, list);
+      }
+      const driverIds = [...new Set(trips.map((t) => t.driver_id))];
+      const driverNames = driverIds.length > 0 ? await fetchNames(db, driverIds) : new Map<string, string>();
+      const passengerIds = [...new Set(requests.map((r) => r.passenger_id))];
+      const passengerNames = passengerIds.length > 0 ? await fetchNames(db, passengerIds) : new Map<string, string>();
+      const myTrips = trips.filter((t) => t.driver_id === tok.user_id);
+      const others = trips.filter((t) => t.driver_id !== tok.user_id);
+      const matches = (t: CarpoolTripRow) => others.filter((o) => normaliseDestination(o.destination) === normaliseDestination(t.destination) && Math.abs(Date.parse(o.departure_at) - Date.parse(t.departure_at)) <= CARPOOL_MATCH_WINDOW_MS);
+      const shapeMy = (t: CarpoolTripRow) => {
+        const reqs = reqByTrip.get(t.id) ?? [];
+        return { ...shapeCarpoolTrip(t, driverNames.get(t.driver_id) ?? null, reqs), matching_count: matches(t).length, seat_requests: reqs.map((r) => ({ id: r.id, passenger_name: passengerNames.get(r.passenger_id) ?? null, seats_needed: r.seats_needed, pickup_point: r.pickup_point, note: r.note, status: r.status, created_at: r.created_at })) };
+      };
+      const shapeOther = (t: CarpoolTripRow) => {
+        const reqs = reqByTrip.get(t.id) ?? [];
+        const mine = reqs.find((r) => r.passenger_id === tok.user_id && (r.status === "pending" || r.status === "accepted"));
+        return { ...shapeCarpoolTrip(t, driverNames.get(t.driver_id) ?? null, reqs), my_request: mine ? { id: mine.id, seats_needed: mine.seats_needed, pickup_point: mine.pickup_point, note: mine.note, status: mine.status, created_at: mine.created_at } : null, pending_count: reqs.filter((r) => r.status === "pending").length, accepted_count: reqs.filter((r) => r.status === "accepted").length };
+      };
+      const matchingTrips = myTrips.flatMap((t) => matches(t).map((o) => ({ ...shapeOther(o), my_trip_id: t.id })));
+      return json({ group_id: groupId, my_trips: myTrips.map(shapeMy), trips: others.map(shapeOther), matching_trips: matchingTrips });
+    }
+    if (body.action === "request-seat") {
+      // Carpooling (V3): any active member incl. Observer
+      // requests a seat on a live trip — seats_needed (1-4),
+      // a pickup_point (free text, 1-200 chars) and an
+      // optional note (1-200 chars). The request IS the
+      // passenger's yes: the driver cannot fill a seat
+      // without it. The trip must be live (404
+      // carpool_trip_not_found; cancelled 409
+      // carpool_trip_closed; departed 409
+      // carpool_trip_departed), not the caller's own (400
+      // carpool_own_trip), with a free seat (409
+      // carpool_trip_full) and no live request already (409
+      // carpool_request_pending). The request is checked
+      // against the passenger's own availability over the
+      // trip window (409 carpool_passenger_busy) and the
+      // passenger's own travel limit when an arrival is
+      // given (409 carpool_exceeds_travel_limit). Gated on
+      // the `carpooling` flag. Post bucket (G14). Audit
+      // seat_requested (ids only). Returns {request} (201).
+      const tripId = body.trip_id;
+      if (typeof tripId !== "string" || !UUID_RE.test(tripId)) return json({ error: "invalid_carpool_trip_id" }, 400);
+      const { data: tripRow } = await db.from("carpool_trips").select("id,group_id,driver_id,destination,seats_total,departure_at,arrival_at,pickup_points,detour_note,created_at,updated_at,deleted_at").eq("id", tripId).maybeSingle();
+      if (!tripRow) return json({ error: "carpool_trip_not_found" }, 404);
+      const trip = tripRow as CarpoolTripRow;
+      const groupId = trip.group_id;
+      const m = await requireMember(db, tok, groupId, false);
+      if (m instanceof Response) return m;
+      if (tok.kind === "api" && !(tok.scopes ?? []).includes("write")) return json({ error: "forbidden", detail: "this API token has read scope only" }, 403);
+      if (!(await featureEnabled(db, groupId, "carpooling"))) return featureGate("carpooling");
+      if (trip.deleted_at !== null) return json({ error: "carpool_trip_closed", detail: "this trip is cancelled" }, 409);
+      if (Date.parse(trip.departure_at) <= Date.now()) return json({ error: "carpool_trip_departed", detail: "this trip has already departed" }, 409);
+      const seatsNeeded = body.seats_needed;
+      if (typeof seatsNeeded !== "number" || !Number.isInteger(seatsNeeded) || seatsNeeded < 1 || seatsNeeded > CARPOOL_MAX_SEATS_NEEDED) return json({ error: "invalid_carpool_seats_needed", detail: "seats_needed must be a whole number, 1 to 4" }, 400);
+      const pickupPoint = typeof body.pickup_point === "string" ? body.pickup_point.trim() : "";
+      if (pickupPoint.length < 1 || pickupPoint.length > 200) return json({ error: "invalid_carpool_pickup_point", detail: "pickup_point must be 1-200 characters" }, 400);
+      let note: string | null = null;
+      if (body.note !== undefined && body.note !== null) {
+        if (typeof body.note !== "string") return json({ error: "invalid_carpool_note", detail: "note must be 1-200 characters" }, 400);
+        const n = body.note.trim();
+        if (n.length < 1 || n.length > 200) return json({ error: "invalid_carpool_note", detail: "note must be 1-200 characters" }, 400);
+        note = n;
+      }
+      if (trip.driver_id === tok.user_id) return json({ error: "carpool_own_trip", detail: "you cannot request a seat on your own trip" }, 400);
+      const existing = await allCarpoolSeatRequests(db, [tripId]);
+      if (existing.some((r) => r.passenger_id === tok.user_id && (r.status === "pending" || r.status === "accepted"))) return json({ error: "carpool_request_pending", detail: "you already have a live seat request on this trip" }, 409);
+      if (carpoolSeatsTaken(existing) + seatsNeeded > trip.seats_total) return json({ error: "carpool_trip_full", detail: "not enough free seats on this trip" }, 409);
+      const refusal = await checkTripWindow(db, groupId, tok.user_id, trip.departure_at, trip.arrival_at);
+      if (refusal === "busy") return json({ error: "carpool_passenger_busy", detail: "your free/busy answer covers this trip window" }, 409);
+      if (refusal === "over_limit") return json({ error: "carpool_exceeds_travel_limit", detail: "this trip is longer than your travel limit" }, 409);
+      const postLimited = await checkRateLimit(db, `bp:post:u:${tok.user_id}:g:${groupId}`, RATE_LIMITS.post, "posts", { groupId, actorId: tok.user_id });
+      if (postLimited) return postLimited;
+      const { data: inserted, error } = await db.from("carpool_seat_requests").insert({ trip_id: tripId, passenger_id: tok.user_id, seats_needed: seatsNeeded, pickup_point: pickupPoint, note }).select("id,trip_id,passenger_id,seats_needed,pickup_point,note,status,created_at,updated_at,responded_at").single();
+      if (error || !inserted) {
+        if ((error as { code?: string } | null)?.code === "23505") return json({ error: "carpool_request_pending", detail: "you already have a live seat request on this trip" }, 409);
+        return json({ error: "carpool_request_create_failed" }, 400);
+      }
+      const req = inserted as CarpoolSeatRequestRow;
+      await db.from("audit_log").insert({ group_id: groupId, actor_id: tok.user_id, action: "seat_requested", target_id: req.id, details: { request_id: req.id, trip_id: tripId } });
+      return json({ request: { id: req.id, trip_id: req.trip_id, seats_needed: req.seats_needed, pickup_point: req.pickup_point, note: req.note, status: req.status, created_at: req.created_at } }, 201);
+    }
+    if (body.action === "accept-seat") {
+      // Carpooling (V3): ONLY the driver accepts a pending
+      // request on their own trip. Accepting consumes seats:
+      // accepted seats + this request must fit seats_total,
+      // else 409 carpool_trip_full. A closed trip is 409
+      // carpool_trip_closed; a departed trip is 409
+      // carpool_trip_departed. Any other request is 404
+      // carpool_seat_not_found — never distinguishing (not
+      // yours, not pending, not on your trip, or not there
+      // at all). Gated on the `carpooling` flag. Post bucket
+      // (G14). Audit seat_accepted (ids only). Returns
+      // {request}.
+      const requestId = body.request_id;
+      if (typeof requestId !== "string" || !UUID_RE.test(requestId)) return json({ error: "invalid_carpool_request_id" }, 400);
+      const { data: reqRow } = await db.from("carpool_seat_requests").select("id,trip_id,passenger_id,seats_needed,pickup_point,note,status,created_at,updated_at,responded_at").eq("id", requestId).maybeSingle();
+      if (!reqRow) return json({ error: "carpool_seat_not_found" }, 404);
+      const req = reqRow as CarpoolSeatRequestRow;
+      const { data: tripRow } = await db.from("carpool_trips").select("id,group_id,driver_id,destination,seats_total,departure_at,arrival_at,pickup_points,detour_note,created_at,updated_at,deleted_at").eq("id", req.trip_id).maybeSingle();
+      if (!tripRow) return json({ error: "carpool_seat_not_found" }, 404);
+      const trip = tripRow as CarpoolTripRow;
+      const groupId = trip.group_id;
+      const m = await requireMember(db, tok, groupId, false);
+      if (m instanceof Response) return m;
+      if (tok.kind === "api" && !(tok.scopes ?? []).includes("write")) return json({ error: "forbidden", detail: "this API token has read scope only" }, 403);
+      if (!(await featureEnabled(db, groupId, "carpooling"))) return featureGate("carpooling");
+      if (trip.driver_id !== tok.user_id) return json({ error: "carpool_seat_not_found" }, 404);
+      if (trip.deleted_at !== null) return json({ error: "carpool_trip_closed", detail: "this trip is cancelled" }, 409);
+      if (Date.parse(trip.departure_at) <= Date.now()) return json({ error: "carpool_trip_departed", detail: "this trip has already departed" }, 409);
+      if (req.status !== "pending") return json({ error: "carpool_seat_not_found" }, 404);
+      const existing = await allCarpoolSeatRequests(db, [trip.id]);
+      if (carpoolSeatsTaken(existing) + req.seats_needed > trip.seats_total) return json({ error: "carpool_trip_full", detail: "not enough free seats on this trip" }, 409);
+      const postLimited = await checkRateLimit(db, `bp:post:u:${tok.user_id}:g:${groupId}`, RATE_LIMITS.post, "posts", { groupId, actorId: tok.user_id });
+      if (postLimited) return postLimited;
+      const now = new Date().toISOString();
+      const { error } = await db.from("carpool_seat_requests").update({ status: "accepted", responded_at: now, updated_at: now }).eq("id", requestId).eq("status", "pending");
+      if (error) return json({ error: "carpool_seat_accept_failed" }, 400);
+      await db.from("audit_log").insert({ group_id: groupId, actor_id: tok.user_id, action: "seat_accepted", target_id: requestId, details: { request_id: requestId, trip_id: trip.id } });
+      return json({ request: { id: req.id, trip_id: req.trip_id, seats_needed: req.seats_needed, pickup_point: req.pickup_point, note: req.note, status: "accepted", created_at: req.created_at } });
+    }
+    if (body.action === "decline-seat") {
+      // Carpooling (V3): ONLY the driver declines a pending
+      // request on their own trip. A declined request is
+      // terminal for that row — the passenger may ask again
+      // with a new request. Any other request is 404
+      // carpool_seat_not_found — never distinguishing. A
+      // closed trip is 409 carpool_trip_closed; a departed
+      // trip is 409 carpool_trip_departed. Gated on the
+      // `carpooling` flag. Post bucket (G14). Audit
+      // seat_declined (ids only). Returns {request}.
+      const requestId = body.request_id;
+      if (typeof requestId !== "string" || !UUID_RE.test(requestId)) return json({ error: "invalid_carpool_request_id" }, 400);
+      const { data: reqRow } = await db.from("carpool_seat_requests").select("id,trip_id,passenger_id,seats_needed,pickup_point,note,status,created_at,updated_at,responded_at").eq("id", requestId).maybeSingle();
+      if (!reqRow) return json({ error: "carpool_seat_not_found" }, 404);
+      const req = reqRow as CarpoolSeatRequestRow;
+      const { data: tripRow } = await db.from("carpool_trips").select("id,group_id,driver_id,destination,seats_total,departure_at,arrival_at,pickup_points,detour_note,created_at,updated_at,deleted_at").eq("id", req.trip_id).maybeSingle();
+      if (!tripRow) return json({ error: "carpool_seat_not_found" }, 404);
+      const trip = tripRow as CarpoolTripRow;
+      const groupId = trip.group_id;
+      const m = await requireMember(db, tok, groupId, false);
+      if (m instanceof Response) return m;
+      if (tok.kind === "api" && !(tok.scopes ?? []).includes("write")) return json({ error: "forbidden", detail: "this API token has read scope only" }, 403);
+      if (!(await featureEnabled(db, groupId, "carpooling"))) return featureGate("carpooling");
+      if (trip.driver_id !== tok.user_id) return json({ error: "carpool_seat_not_found" }, 404);
+      if (trip.deleted_at !== null) return json({ error: "carpool_trip_closed", detail: "this trip is cancelled" }, 409);
+      if (Date.parse(trip.departure_at) <= Date.now()) return json({ error: "carpool_trip_departed", detail: "this trip has already departed" }, 409);
+      if (req.status !== "pending") return json({ error: "carpool_seat_not_found" }, 404);
+      const postLimited = await checkRateLimit(db, `bp:post:u:${tok.user_id}:g:${groupId}`, RATE_LIMITS.post, "posts", { groupId, actorId: tok.user_id });
+      if (postLimited) return postLimited;
+      const now = new Date().toISOString();
+      const { error } = await db.from("carpool_seat_requests").update({ status: "declined", responded_at: now, updated_at: now }).eq("id", requestId).eq("status", "pending");
+      if (error) return json({ error: "carpool_seat_decline_failed" }, 400);
+      await db.from("audit_log").insert({ group_id: groupId, actor_id: tok.user_id, action: "seat_declined", target_id: requestId, details: { request_id: requestId, trip_id: trip.id } });
+      return json({ request: { id: req.id, trip_id: req.trip_id, seats_needed: req.seats_needed, pickup_point: req.pickup_point, note: req.note, status: "declined", created_at: req.created_at } });
+    }
+    if (body.action === "withdraw-seat") {
+      // Carpooling (V3): ONLY the passenger withdraws their
+      // own pending or accepted request — an accepted
+      // withdrawal frees the seats. A withdrawn request is
+      // terminal for that row; the passenger may ask again
+      // with a new request. Any other request is 404
+      // carpool_seat_not_found — never distinguishing. A
+      // closed trip is 409 carpool_trip_closed; a departed
+      // trip is 409 carpool_trip_departed. Gated on the
+      // `carpooling` flag. Post bucket (G14). Audit
+      // seat_withdrawn (ids only). Returns {request}.
+      const requestId = body.request_id;
+      if (typeof requestId !== "string" || !UUID_RE.test(requestId)) return json({ error: "invalid_carpool_request_id" }, 400);
+      const { data: reqRow } = await db.from("carpool_seat_requests").select("id,trip_id,passenger_id,seats_needed,pickup_point,note,status,created_at,updated_at,responded_at").eq("id", requestId).maybeSingle();
+      if (!reqRow) return json({ error: "carpool_seat_not_found" }, 404);
+      const req = reqRow as CarpoolSeatRequestRow;
+      const { data: tripRow } = await db.from("carpool_trips").select("id,group_id,driver_id,destination,seats_total,departure_at,arrival_at,pickup_points,detour_note,created_at,updated_at,deleted_at").eq("id", req.trip_id).maybeSingle();
+      if (!tripRow) return json({ error: "carpool_seat_not_found" }, 404);
+      const trip = tripRow as CarpoolTripRow;
+      const groupId = trip.group_id;
+      const m = await requireMember(db, tok, groupId, false);
+      if (m instanceof Response) return m;
+      if (tok.kind === "api" && !(tok.scopes ?? []).includes("write")) return json({ error: "forbidden", detail: "this API token has read scope only" }, 403);
+      if (!(await featureEnabled(db, groupId, "carpooling"))) return featureGate("carpooling");
+      if (req.passenger_id !== tok.user_id) return json({ error: "carpool_seat_not_found" }, 404);
+      if (trip.deleted_at !== null) return json({ error: "carpool_trip_closed", detail: "this trip is cancelled" }, 409);
+      if (Date.parse(trip.departure_at) <= Date.now()) return json({ error: "carpool_trip_departed", detail: "this trip has already departed" }, 409);
+      if (req.status !== "pending" && req.status !== "accepted") return json({ error: "carpool_seat_not_found" }, 404);
+      const postLimited = await checkRateLimit(db, `bp:post:u:${tok.user_id}:g:${groupId}`, RATE_LIMITS.post, "posts", { groupId, actorId: tok.user_id });
+      if (postLimited) return postLimited;
+      const now = new Date().toISOString();
+      const { error } = await db.from("carpool_seat_requests").update({ status: "withdrawn", responded_at: now, updated_at: now }).eq("id", requestId).in("status", ["pending", "accepted"]);
+      if (error) return json({ error: "carpool_seat_withdraw_failed" }, 400);
+      await db.from("audit_log").insert({ group_id: groupId, actor_id: tok.user_id, action: "seat_withdrawn", target_id: requestId, details: { request_id: requestId, trip_id: trip.id } });
+      return json({ request: { id: req.id, trip_id: req.trip_id, seats_needed: req.seats_needed, pickup_point: req.pickup_point, note: req.note, status: "withdrawn", created_at: req.created_at } });
+    }
+
+    if (body.action === "add-borrow-item") {
+      // Borrowing (V3): any active writer offers an item to
+      // lend — an item label (free text, 1-100 chars) and an
+      // optional condition (free text, 1-500 chars). At most
+      // 20 live items per owner per group (400
+      // borrow_item_limit_reached); one live item per
+      // normalised label per owner per group (409
+      // borrow_item_exists). Gated on the `borrowing` flag.
+      // Post bucket (G14). Audit borrow_item_added (the
+      // item id only). Returns {item} (201).
+      const groupId = body.group_id;
+      if (typeof groupId !== "string" || !UUID_RE.test(groupId)) return json({ error: "invalid_group_id" }, 400);
+      const m = await requireMember(db, tok, groupId, true);
+      if (m instanceof Response) return m;
+      if (tok.kind === "api" && !(tok.scopes ?? []).includes("write")) return json({ error: "forbidden", detail: "this API token has read scope only" }, 403);
+      if (!(await featureEnabled(db, groupId, "borrowing"))) return featureGate("borrowing");
+      const item = typeof body.item === "string" ? body.item.trim() : "";
+      if (item.length < 1 || item.length > 100) return json({ error: "invalid_borrow_item", detail: "item must be 1-100 characters" }, 400);
+      let condition: string | null = null;
+      if (body.condition !== undefined && body.condition !== null) {
+        const conditionText = typeof body.condition === "string" ? body.condition.trim() : "";
+        if (conditionText.length < 1 || conditionText.length > 500) return json({ error: "invalid_borrow_condition", detail: "condition must be 1-500 characters" }, 400);
+        condition = conditionText;
+      }
+      const live = await allLiveBorrowItems(db, groupId);
+      const mine = live.filter((t) => t.owner_id === tok.user_id);
+      if (mine.some((t) => normaliseItem(t.item) === normaliseItem(item))) return json({ error: "borrow_item_exists", detail: "you already offer an item with this name" }, 409);
+      if (mine.length >= BORROW_MAX_LIVE_ITEMS) return json({ error: "borrow_item_limit_reached", detail: "at most 20 live items per person per group" }, 400);
+      const postLimited = await checkRateLimit(db, `bp:post:u:${tok.user_id}:g:${groupId}`, RATE_LIMITS.post, "posts", { groupId, actorId: tok.user_id });
+      if (postLimited) return postLimited;
+      const { data: inserted, error } = await db.from("borrow_items").insert({ group_id: groupId, owner_id: tok.user_id, item, condition }).select("id,group_id,owner_id,item,condition,created_at,updated_at,deleted_at").single();
+      if (error || !inserted) {
+        if ((error as { code?: string } | null)?.code === "23505") return json({ error: "borrow_item_exists", detail: "you already offer an item with this name" }, 409);
+        return json({ error: "borrow_item_create_failed" }, 400);
+      }
+      const row = inserted as BorrowItemRow;
+      const ownerNames = await fetchNames(db, [tok.user_id]);
+      await db.from("audit_log").insert({ group_id: groupId, actor_id: tok.user_id, action: "borrow_item_added", target_id: row.id, details: { item_id: row.id } });
+      return json({ item: shapeBorrowItem(row, ownerNames.get(tok.user_id) ?? null, []) }, 201);
+    }
+    if (body.action === "remove-borrow-item") {
+      // Borrowing (V3): ONLY the owner removes their own
+      // live item. Removing auto-declines the item's
+      // pending requests; accepted loans survive the
+      // removal (their item text is snapshotted on the
+      // request row, so the loan stays readable and
+      // returnable). Anyone else, or an already-removed
+      // item, is 404 borrow_item_not_found — never
+      // distinguishing. Gated on the `borrowing` flag.
+      // Post bucket (G14). Audit borrow_item_removed (the
+      // item id only). Returns {item}.
+      const itemId = body.item_id;
+      if (typeof itemId !== "string" || !UUID_RE.test(itemId)) return json({ error: "invalid_borrow_item_id" }, 400);
+      const { data: itemRow } = await db.from("borrow_items").select("id,group_id,owner_id,item,condition,created_at,updated_at,deleted_at").eq("id", itemId).maybeSingle();
+      if (!itemRow) return json({ error: "borrow_item_not_found" }, 404);
+      const item = itemRow as BorrowItemRow;
+      const groupId = item.group_id;
+      const m = await requireMember(db, tok, groupId, false);
+      if (m instanceof Response) return m;
+      if (tok.kind === "api" && !(tok.scopes ?? []).includes("write")) return json({ error: "forbidden", detail: "this API token has read scope only" }, 403);
+      if (!(await featureEnabled(db, groupId, "borrowing"))) return featureGate("borrowing");
+      if (item.owner_id !== tok.user_id) return json({ error: "borrow_item_not_found" }, 404);
+      if (item.deleted_at !== null) return json({ error: "borrow_item_not_found" }, 404);
+      const postLimited = await checkRateLimit(db, `bp:post:u:${tok.user_id}:g:${groupId}`, RATE_LIMITS.post, "posts", { groupId, actorId: tok.user_id });
+      if (postLimited) return postLimited;
+      const now = new Date().toISOString();
+      const { error } = await db.from("borrow_items").update({ deleted_at: now, updated_at: now }).eq("id", itemId).is("deleted_at", null);
+      if (error) return json({ error: "borrow_item_remove_failed" }, 400);
+      await db.from("borrow_requests").update({ status: "declined", responded_at: now, updated_at: now }).eq("item_id", itemId).eq("status", "pending");
+      await db.from("audit_log").insert({ group_id: groupId, actor_id: tok.user_id, action: "borrow_item_removed", target_id: itemId, details: { item_id: itemId } });
+      return json({ item: { id: itemId, status: "removed", removed_at: now } });
+    }
+    if (body.action === "list-borrow-items") {
+      // Borrowing (V3), read-only: the group's live offered
+      // items. my_items — the caller's own live items, each
+      // with matching_count (other members' items with the
+      // same normalised label) and pending_request_count.
+      // available_items — other members' live items, each
+      // with owner_name and pending_request_count (counts
+      // only — never who asked). Any active member incl.
+      // Observer. NOT gated on the `borrowing` flag — the
+      // swaps/handovers/list-runs/list-trips precedent:
+      // the group must always see the items it agreed. Not
+      // rate-limited: reads are not limited (G14).
+      const groupId = body.group_id;
+      if (typeof groupId !== "string" || !UUID_RE.test(groupId)) return json({ error: "invalid_group_id" }, 400);
+      const m = await requireMember(db, tok, groupId, false);
+      if (m instanceof Response) return m;
+      const items = await allLiveBorrowItems(db, groupId);
+      const requests = await allBorrowRequests(db, items.map((t) => t.id));
+      const reqByItem = new Map<string, BorrowRequestRow[]>();
+      for (const r of requests) {
+        const list = reqByItem.get(r.item_id) ?? [];
+        list.push(r);
+        reqByItem.set(r.item_id, list);
+      }
+      const ownerIds = [...new Set(items.map((t) => t.owner_id))];
+      const ownerNames = ownerIds.length > 0 ? await fetchNames(db, ownerIds) : new Map<string, string>();
+      const myItems = items.filter((t) => t.owner_id === tok.user_id);
+      const others = items.filter((t) => t.owner_id !== tok.user_id);
+      const shape = (t: BorrowItemRow) => {
+        const matchingCount = others.filter((o) => normaliseItem(o.item) === normaliseItem(t.item)).length;
+        return { ...shapeBorrowItem(t, ownerNames.get(t.owner_id) ?? null, reqByItem.get(t.id) ?? []), matching_count: matchingCount };
+      };
+      return json({ group_id: groupId, my_items: myItems.map(shape), available_items: others.map(shape) });
+    }
+    if (body.action === "request-borrow") {
+      // Borrowing (V3): any active member incl. Observer
+      // requests a specific offered item with collection
+      // and return dates (date-only YYYY-MM-DD). The
+      // request IS the borrower's yes: the owner cannot
+      // lend without it. The item must be live (404
+      // borrow_item_not_found; removed 409
+      // borrow_item_closed), not the caller's own (400
+      // borrow_own_item), with dates that parse (400
+      // invalid_borrow_dates), collection today or later
+      // (400 invalid_borrow_collect_date) and return on or
+      // after collection (400 invalid_borrow_return_date).
+      // One pending request per (item, borrower), 409
+      // borrow_request_pending; a borrower with an accepted
+      // loan for the item cannot ask again, 409
+      // borrow_already_borrowed; a request whose dates
+      // overlap an already-accepted loan is refused, 409
+      // borrow_item_unavailable. Gated on the `borrowing`
+      // flag. Post bucket (G14). Audit borrow_requested
+      // (ids only). Returns {request} (201).
+      const itemId = body.item_id;
+      if (typeof itemId !== "string" || !UUID_RE.test(itemId)) return json({ error: "invalid_borrow_item_id" }, 400);
+      const { data: itemRow } = await db.from("borrow_items").select("id,group_id,owner_id,item,condition,created_at,updated_at,deleted_at").eq("id", itemId).maybeSingle();
+      if (!itemRow) return json({ error: "borrow_item_not_found" }, 404);
+      const item = itemRow as BorrowItemRow;
+      const groupId = item.group_id;
+      const m = await requireMember(db, tok, groupId, false);
+      if (m instanceof Response) return m;
+      if (tok.kind === "api" && !(tok.scopes ?? []).includes("write")) return json({ error: "forbidden", detail: "this API token has read scope only" }, 403);
+      if (!(await featureEnabled(db, groupId, "borrowing"))) return featureGate("borrowing");
+      if (item.deleted_at !== null) return json({ error: "borrow_item_closed", detail: "this item is no longer offered" }, 409);
+      const collectAt = typeof body.collect_at === "string" ? body.collect_at : "";
+      const returnAt = typeof body.return_at === "string" ? body.return_at : "";
+      if (!isValidBorrowDate(collectAt) || !isValidBorrowDate(returnAt)) return json({ error: "invalid_borrow_dates", detail: "collect_at and return_at must be dates (YYYY-MM-DD)" }, 400);
+      if (collectAt < todayUtc()) return json({ error: "invalid_borrow_collect_date", detail: "collection must be today or later" }, 400);
+      if (returnAt < collectAt) return json({ error: "invalid_borrow_return_date", detail: "return must be on or after collection" }, 400);
+      if (item.owner_id === tok.user_id) return json({ error: "borrow_own_item", detail: "you cannot borrow your own item" }, 400);
+      const existing = await allBorrowRequests(db, [itemId]);
+      if (existing.some((r) => r.borrower_id === tok.user_id && r.status === "pending")) return json({ error: "borrow_request_pending", detail: "you already have a pending request for this item" }, 409);
+      if (existing.some((r) => r.borrower_id === tok.user_id && r.status === "accepted")) return json({ error: "borrow_already_borrowed", detail: "you already have this item on loan" }, 409);
+      if (existing.some((r) => r.status === "accepted" && borrowDatesOverlap(r.collect_at, r.return_at, collectAt, returnAt))) return json({ error: "borrow_item_unavailable", detail: "this item is already on loan for those dates" }, 409);
+      const postLimited = await checkRateLimit(db, `bp:post:u:${tok.user_id}:g:${groupId}`, RATE_LIMITS.post, "posts", { groupId, actorId: tok.user_id });
+      if (postLimited) return postLimited;
+      const { data: inserted, error } = await db.from("borrow_requests").insert({ item_id: itemId, group_id: groupId, owner_id: item.owner_id, borrower_id: tok.user_id, item: item.item, collect_at: collectAt, return_at: returnAt }).select("id,item_id,group_id,owner_id,borrower_id,item,collect_at,return_at,status,created_at,updated_at,responded_at,returned_at").single();
+      if (error || !inserted) {
+        if ((error as { code?: string } | null)?.code === "23505") return json({ error: "borrow_request_pending", detail: "you already have a pending request for this item" }, 409);
+        return json({ error: "borrow_request_create_failed" }, 400);
+      }
+      const req = inserted as BorrowRequestRow;
+      const names = await fetchNames(db, [item.owner_id, tok.user_id]);
+      await db.from("audit_log").insert({ group_id: groupId, actor_id: tok.user_id, action: "borrow_requested", target_id: req.id, details: { request_id: req.id, item_id: itemId } });
+      return json({ request: shapeBorrowRequest(req, names.get(item.owner_id) ?? null, names.get(tok.user_id) ?? null, todayUtc()) }, 201);
+    }
+    if (body.action === "list-borrow-requests") {
+      // Borrowing (V3), read-only: the group's borrow
+      // requests. my_requests — the caller's own requests
+      // as borrower, each with owner_name + overdue.
+      // requests_for_me — requests on the caller's own
+      // items, each with borrower_name + overdue (the
+      // owner sees who is asking and when, because the
+      // borrower chose this owner). No visibility into
+      // other people's requests. Any active member incl.
+      // Observer. NOT gated on the `borrowing` flag — the
+      // swaps/handovers/list-runs/list-trips precedent:
+      // the group must always see the loans it agreed. Not
+      // rate-limited: reads are not limited (G14).
+      const groupId = body.group_id;
+      if (typeof groupId !== "string" || !UUID_RE.test(groupId)) return json({ error: "invalid_group_id" }, 400);
+      const m = await requireMember(db, tok, groupId, false);
+      if (m instanceof Response) return m;
+      const today = todayUtc();
+      const requests = await allGroupBorrowRequests(db, groupId);
+      const partyIds = [...new Set(requests.flatMap((r) => [r.owner_id, r.borrower_id]))];
+      const names = partyIds.length > 0 ? await fetchNames(db, partyIds) : new Map<string, string>();
+      const shape = (r: BorrowRequestRow) => shapeBorrowRequest(r, names.get(r.owner_id) ?? null, names.get(r.borrower_id) ?? null, today);
+      return json({ group_id: groupId, my_requests: requests.filter((r) => r.borrower_id === tok.user_id).map(shape), requests_for_me: requests.filter((r) => r.owner_id === tok.user_id).map(shape) });
+    }
+    if (body.action === "accept-borrow-request") {
+      // Borrowing (V3): ONLY the item's owner accepts a
+      // pending request on their own item. The request IS
+      // the borrower's yes and this accept IS the owner's
+      // yes — nothing happens to another person's item
+      // without the owner confirming it. Accepting
+      // auto-declines every other PENDING request for the
+      // same item whose dates overlap the accepted loan —
+      // first confirmed wins; non-overlapping pendings stay
+      // pending, so the same item can be lent to different
+      // people in turn. An overlapping accepted loan
+      // refuses the accept, 409 borrow_item_unavailable.
+      // Any other request is 404 borrow_request_not_found
+      // — never distinguishing (not yours, not pending, or
+      // not there at all). Gated on the `borrowing` flag.
+      // Post bucket (G14). Audit borrow_request_accepted
+      // (ids only). Returns {request}.
+      const requestId = body.request_id;
+      if (typeof requestId !== "string" || !UUID_RE.test(requestId)) return json({ error: "invalid_borrow_request_id" }, 400);
+      const { data: reqRow } = await db.from("borrow_requests").select("id,item_id,group_id,owner_id,borrower_id,item,collect_at,return_at,status,created_at,updated_at,responded_at,returned_at").eq("id", requestId).maybeSingle();
+      if (!reqRow) return json({ error: "borrow_request_not_found" }, 404);
+      const req = reqRow as BorrowRequestRow;
+      const groupId = req.group_id;
+      const m = await requireMember(db, tok, groupId, false);
+      if (m instanceof Response) return m;
+      if (tok.kind === "api" && !(tok.scopes ?? []).includes("write")) return json({ error: "forbidden", detail: "this API token has read scope only" }, 403);
+      if (!(await featureEnabled(db, groupId, "borrowing"))) return featureGate("borrowing");
+      if (req.owner_id !== tok.user_id) return json({ error: "borrow_request_not_found" }, 404);
+      if (req.status !== "pending") return json({ error: "borrow_request_not_found" }, 404);
+      const existing = await allBorrowRequests(db, [req.item_id]);
+      if (existing.some((r) => r.status === "accepted" && borrowDatesOverlap(r.collect_at, r.return_at, req.collect_at, req.return_at))) return json({ error: "borrow_item_unavailable", detail: "this item is already on loan for those dates" }, 409);
+      const postLimited = await checkRateLimit(db, `bp:post:u:${tok.user_id}:g:${groupId}`, RATE_LIMITS.post, "posts", { groupId, actorId: tok.user_id });
+      if (postLimited) return postLimited;
+      const now = new Date().toISOString();
+      const { error } = await db.from("borrow_requests").update({ status: "accepted", responded_at: now, updated_at: now }).eq("id", requestId).eq("status", "pending");
+      if (error) return json({ error: "borrow_request_accept_failed" }, 400);
+      // First confirmed wins: decline the other pending
+      // requests for this item whose dates overlap the
+      // accepted loan. Non-overlapping pendings stay
+      // pending.
+      await db.from("borrow_requests").update({ status: "declined", responded_at: now, updated_at: now }).eq("item_id", req.item_id).eq("status", "pending").neq("id", requestId).lte("collect_at", req.return_at).gte("return_at", req.collect_at);
+      const names = await fetchNames(db, [req.owner_id, req.borrower_id]);
+      await db.from("audit_log").insert({ group_id: groupId, actor_id: tok.user_id, action: "borrow_request_accepted", target_id: requestId, details: { request_id: requestId, item_id: req.item_id } });
+      return json({ request: shapeBorrowRequest({ ...req, status: "accepted", responded_at: now, updated_at: now }, names.get(req.owner_id) ?? null, names.get(req.borrower_id) ?? null, todayUtc()) });
+    }
+    if (body.action === "decline-borrow-request") {
+      // Borrowing (V3): ONLY the item's owner declines a
+      // pending request on their own item. A declined
+      // request is terminal for that row — the borrower
+      // may ask again with a new request. Any other
+      // request is 404 borrow_request_not_found — never
+      // distinguishing. Gated on the `borrowing` flag.
+      // Post bucket (G14). Audit borrow_request_declined
+      // (ids only). Returns {request}.
+      const requestId = body.request_id;
+      if (typeof requestId !== "string" || !UUID_RE.test(requestId)) return json({ error: "invalid_borrow_request_id" }, 400);
+      const { data: reqRow } = await db.from("borrow_requests").select("id,item_id,group_id,owner_id,borrower_id,item,collect_at,return_at,status,created_at,updated_at,responded_at,returned_at").eq("id", requestId).maybeSingle();
+      if (!reqRow) return json({ error: "borrow_request_not_found" }, 404);
+      const req = reqRow as BorrowRequestRow;
+      const groupId = req.group_id;
+      const m = await requireMember(db, tok, groupId, false);
+      if (m instanceof Response) return m;
+      if (tok.kind === "api" && !(tok.scopes ?? []).includes("write")) return json({ error: "forbidden", detail: "this API token has read scope only" }, 403);
+      if (!(await featureEnabled(db, groupId, "borrowing"))) return featureGate("borrowing");
+      if (req.owner_id !== tok.user_id) return json({ error: "borrow_request_not_found" }, 404);
+      if (req.status !== "pending") return json({ error: "borrow_request_not_found" }, 404);
+      const postLimited = await checkRateLimit(db, `bp:post:u:${tok.user_id}:g:${groupId}`, RATE_LIMITS.post, "posts", { groupId, actorId: tok.user_id });
+      if (postLimited) return postLimited;
+      const now = new Date().toISOString();
+      const { error } = await db.from("borrow_requests").update({ status: "declined", responded_at: now, updated_at: now }).eq("id", requestId).eq("status", "pending");
+      if (error) return json({ error: "borrow_request_decline_failed" }, 400);
+      const names = await fetchNames(db, [req.owner_id, req.borrower_id]);
+      await db.from("audit_log").insert({ group_id: groupId, actor_id: tok.user_id, action: "borrow_request_declined", target_id: requestId, details: { request_id: requestId, item_id: req.item_id } });
+      return json({ request: shapeBorrowRequest({ ...req, status: "declined", responded_at: now, updated_at: now }, names.get(req.owner_id) ?? null, names.get(req.borrower_id) ?? null, todayUtc()) });
+    }
+    if (body.action === "withdraw-borrow-request") {
+      // Borrowing (V3): ONLY the borrower withdraws their
+      // own pending request. An accepted loan cannot be
+      // withdrawn — it is returned (return-borrow-item).
+      // A withdrawn request is terminal for that row; the
+      // borrower may ask again with a new request. Any
+      // other request is 404 borrow_request_not_found —
+      // never distinguishing. Gated on the `borrowing`
+      // flag. Post bucket (G14). Audit
+      // borrow_request_withdrawn (ids only). Returns
+      // {request}.
+      const requestId = body.request_id;
+      if (typeof requestId !== "string" || !UUID_RE.test(requestId)) return json({ error: "invalid_borrow_request_id" }, 400);
+      const { data: reqRow } = await db.from("borrow_requests").select("id,item_id,group_id,owner_id,borrower_id,item,collect_at,return_at,status,created_at,updated_at,responded_at,returned_at").eq("id", requestId).maybeSingle();
+      if (!reqRow) return json({ error: "borrow_request_not_found" }, 404);
+      const req = reqRow as BorrowRequestRow;
+      const groupId = req.group_id;
+      const m = await requireMember(db, tok, groupId, false);
+      if (m instanceof Response) return m;
+      if (tok.kind === "api" && !(tok.scopes ?? []).includes("write")) return json({ error: "forbidden", detail: "this API token has read scope only" }, 403);
+      if (!(await featureEnabled(db, groupId, "borrowing"))) return featureGate("borrowing");
+      if (req.borrower_id !== tok.user_id) return json({ error: "borrow_request_not_found" }, 404);
+      if (req.status !== "pending") return json({ error: "borrow_request_not_found" }, 404);
+      const postLimited = await checkRateLimit(db, `bp:post:u:${tok.user_id}:g:${groupId}`, RATE_LIMITS.post, "posts", { groupId, actorId: tok.user_id });
+      if (postLimited) return postLimited;
+      const now = new Date().toISOString();
+      const { error } = await db.from("borrow_requests").update({ status: "withdrawn", responded_at: now, updated_at: now }).eq("id", requestId).eq("status", "pending");
+      if (error) return json({ error: "borrow_request_withdraw_failed" }, 400);
+      const names = await fetchNames(db, [req.owner_id, req.borrower_id]);
+      await db.from("audit_log").insert({ group_id: groupId, actor_id: tok.user_id, action: "borrow_request_withdrawn", target_id: requestId, details: { request_id: requestId, item_id: req.item_id } });
+      return json({ request: shapeBorrowRequest({ ...req, status: "withdrawn", responded_at: now, updated_at: now }, names.get(req.owner_id) ?? null, names.get(req.borrower_id) ?? null, todayUtc()) });
+    }
+    if (body.action === "return-borrow-item") {
+      // Borrowing (V3): the borrower OR the owner marks an
+      // accepted loan returned — returned_at is set, and
+      // the loan stops being overdue. A loan on a removed
+      // item can still be returned (the item text is
+      // snapshotted on the request row). Any other request
+      // is 404 borrow_request_not_found — never
+      // distinguishing. Gated on the `borrowing` flag.
+      // Post bucket (G14). Audit borrow_item_returned
+      // (ids only). Returns {request}.
+      const requestId = body.request_id;
+      if (typeof requestId !== "string" || !UUID_RE.test(requestId)) return json({ error: "invalid_borrow_request_id" }, 400);
+      const { data: reqRow } = await db.from("borrow_requests").select("id,item_id,group_id,owner_id,borrower_id,item,collect_at,return_at,status,created_at,updated_at,responded_at,returned_at").eq("id", requestId).maybeSingle();
+      if (!reqRow) return json({ error: "borrow_request_not_found" }, 404);
+      const req = reqRow as BorrowRequestRow;
+      const groupId = req.group_id;
+      const m = await requireMember(db, tok, groupId, false);
+      if (m instanceof Response) return m;
+      if (tok.kind === "api" && !(tok.scopes ?? []).includes("write")) return json({ error: "forbidden", detail: "this API token has read scope only" }, 403);
+      if (!(await featureEnabled(db, groupId, "borrowing"))) return featureGate("borrowing");
+      if (req.borrower_id !== tok.user_id && req.owner_id !== tok.user_id) return json({ error: "borrow_request_not_found" }, 404);
+      if (req.status !== "accepted") return json({ error: "borrow_request_not_found" }, 404);
+      const postLimited = await checkRateLimit(db, `bp:post:u:${tok.user_id}:g:${groupId}`, RATE_LIMITS.post, "posts", { groupId, actorId: tok.user_id });
+      if (postLimited) return postLimited;
+      const now = new Date().toISOString();
+      const { error } = await db.from("borrow_requests").update({ status: "returned", returned_at: now, updated_at: now }).eq("id", requestId).eq("status", "accepted");
+      if (error) return json({ error: "borrow_request_return_failed" }, 400);
+      const names = await fetchNames(db, [req.owner_id, req.borrower_id]);
+      await db.from("audit_log").insert({ group_id: groupId, actor_id: tok.user_id, action: "borrow_item_returned", target_id: requestId, details: { request_id: requestId, item_id: req.item_id } });
+      return json({ request: shapeBorrowRequest({ ...req, status: "returned", returned_at: now, updated_at: now }, names.get(req.owner_id) ?? null, names.get(req.borrower_id) ?? null, todayUtc()) });
+    }
+
+    if (body.action === "add-shared-thing") {
+      // Shared things (V3): any active writer registers a
+      // shared thing — a free-text name (1-100 chars) and
+      // optional notes (free text, 1-500 chars). At most 20
+      // live things per registrar per group (400
+      // shared_thing_limit_reached); one live thing per
+      // normalised name per GROUP (409
+      // shared_thing_exists) — the name is the thing's
+      // identity, so a group has one "Family car", not two.
+      // Gated on the `shared_things` flag. Post bucket
+      // (G14). Audit shared_thing_added (the thing id
+      // only). Returns {thing} (201).
+      const groupId = body.group_id;
+      if (typeof groupId !== "string" || !UUID_RE.test(groupId)) return json({ error: "invalid_group_id" }, 400);
+      const m = await requireMember(db, tok, groupId, true);
+      if (m instanceof Response) return m;
+      if (tok.kind === "api" && !(tok.scopes ?? []).includes("write")) return json({ error: "forbidden", detail: "this API token has read scope only" }, 403);
+      if (!(await featureEnabled(db, groupId, "shared_things"))) return featureGate("shared_things");
+      const name = typeof body.name === "string" ? body.name.trim() : "";
+      if (name.length < 1 || name.length > 100) return json({ error: "invalid_shared_thing_name", detail: "name must be 1-100 characters" }, 400);
+      let notes: string | null = null;
+      if (body.notes !== undefined && body.notes !== null) {
+        notes = typeof body.notes === "string" ? body.notes.trim() : "";
+        if (notes.length < 1 || notes.length > 500) return json({ error: "invalid_shared_thing_notes", detail: "notes must be 1-500 characters" }, 400);
+      }
+      const live = await allLiveSharedThings(db, groupId);
+      if (live.some((t) => normaliseThingName(t.name) === normaliseThingName(name))) return json({ error: "shared_thing_exists", detail: "this group already has a thing with this name" }, 409);
+      if (live.filter((t) => t.created_by === tok.user_id).length >= SHARED_THING_MAX_LIVE_THINGS) return json({ error: "shared_thing_limit_reached", detail: "at most 20 live things per person per group" }, 400);
+      const postLimited = await checkRateLimit(db, `bp:post:u:${tok.user_id}:g:${groupId}`, RATE_LIMITS.post, "posts", { groupId, actorId: tok.user_id });
+      if (postLimited) return postLimited;
+      const { data: inserted, error } = await db.from("shared_things").insert({ group_id: groupId, created_by: tok.user_id, name, notes }).select("id,group_id,created_by,name,notes,created_at,updated_at,deleted_at").single();
+      if (error || !inserted) {
+        if ((error as { code?: string } | null)?.code === "23505") return json({ error: "shared_thing_exists", detail: "this group already has a thing with this name" }, 409);
+        return json({ error: "shared_thing_create_failed" }, 400);
+      }
+      const row = inserted as SharedThingRow;
+      const registrarNames = await fetchNames(db, [tok.user_id]);
+      await db.from("audit_log").insert({ group_id: groupId, actor_id: tok.user_id, action: "shared_thing_added", target_id: row.id, details: { thing_id: row.id } });
+      return json({ thing: shapeSharedThing(row, registrarNames.get(tok.user_id) ?? null, []) }, 201);
+    }
+    if (body.action === "remove-shared-thing") {
+      // Shared things (V3): ONLY the registrar removes their
+      // own live thing. Removing auto-cancels the thing's
+      // FUTURE bookings (end_at in the future, status
+      // booked -> cancelled, cancelled_at set) — the thing
+      // no longer exists, so no future booking on it can
+      // stand — and reports how many were cancelled. Past
+      // bookings keep status booked as history. Anyone
+      // else, or an already-removed thing, is 404
+      // shared_thing_not_found — never distinguishing.
+      // Gated on the `shared_things` flag. Post bucket
+      // (G14). Audit shared_thing_removed (the thing id
+      // only). Returns {thing} (with cancelled_bookings).
+      const thingId = body.thing_id;
+      if (typeof thingId !== "string" || !UUID_RE.test(thingId)) return json({ error: "invalid_shared_thing_id" }, 400);
+      const { data: thingRow } = await db.from("shared_things").select("id,group_id,created_by,name,notes,created_at,updated_at,deleted_at").eq("id", thingId).maybeSingle();
+      if (!thingRow) return json({ error: "shared_thing_not_found" }, 404);
+      const thing = thingRow as SharedThingRow;
+      const groupId = thing.group_id;
+      const m = await requireMember(db, tok, groupId, false);
+      if (m instanceof Response) return m;
+      if (tok.kind === "api" && !(tok.scopes ?? []).includes("write")) return json({ error: "forbidden", detail: "this API token has read scope only" }, 403);
+      if (!(await featureEnabled(db, groupId, "shared_things"))) return featureGate("shared_things");
+      if (thing.created_by !== tok.user_id) return json({ error: "shared_thing_not_found" }, 404);
+      if (thing.deleted_at !== null) return json({ error: "shared_thing_not_found" }, 404);
+      const postLimited = await checkRateLimit(db, `bp:post:u:${tok.user_id}:g:${groupId}`, RATE_LIMITS.post, "posts", { groupId, actorId: tok.user_id });
+      if (postLimited) return postLimited;
+      const now = new Date().toISOString();
+      const { error } = await db.from("shared_things").update({ deleted_at: now, updated_at: now }).eq("id", thingId).is("deleted_at", null);
+      if (error) return json({ error: "shared_thing_remove_failed" }, 400);
+      const { data: cancelled } = await db.from("shared_thing_bookings").update({ status: "cancelled", cancelled_at: now, updated_at: now }).eq("thing_id", thingId).eq("status", "booked").gt("end_at", now).select("id");
+      const cancelledCount = (cancelled ?? []).length;
+      await db.from("audit_log").insert({ group_id: groupId, actor_id: tok.user_id, action: "shared_thing_removed", target_id: thingId, details: { thing_id: thingId } });
+      return json({ thing: { id: thingId, status: "removed", removed_at: now, cancelled_bookings: cancelledCount } });
+    }
+    if (body.action === "list-shared-things") {
+      // Shared things (V3), read-only: the group's live
+      // registered things. my_things — the caller's own
+      // live things, each with upcoming_booking_count.
+      // available_things — other members' live things, each
+      // with registrar_name and upcoming_booking_count.
+      // Any active member incl. Observer. NOT gated on the
+      // `shared_things` flag — the
+      // swaps/handovers/list-runs/list-trips/list-borrow
+      // precedent: the group must always see the things it
+      // agreed. Not rate-limited: reads are not limited
+      // (G14).
+      const groupId = body.group_id;
+      if (typeof groupId !== "string" || !UUID_RE.test(groupId)) return json({ error: "invalid_group_id" }, 400);
+      const m = await requireMember(db, tok, groupId, false);
+      if (m instanceof Response) return m;
+      const things = await allLiveSharedThings(db, groupId);
+      const bookings = await allSharedThingBookings(db, things.map((t) => t.id));
+      const bookingsByThing = new Map<string, SharedThingBookingRow[]>();
+      for (const r of bookings) {
+        const list = bookingsByThing.get(r.thing_id) ?? [];
+        list.push(r);
+        bookingsByThing.set(r.thing_id, list);
+      }
+      const registrarIds = [...new Set(things.map((t) => t.created_by))];
+      const registrarNames = registrarIds.length > 0 ? await fetchNames(db, registrarIds) : new Map<string, string>();
+      const shape = (t: SharedThingRow) => shapeSharedThing(t, registrarNames.get(t.created_by) ?? null, bookingsByThing.get(t.id) ?? []);
+      return json({ group_id: groupId, my_things: things.filter((t) => t.created_by === tok.user_id).map(shape), available_things: things.filter((t) => t.created_by !== tok.user_id).map(shape) });
+    }
+    if (body.action === "book-shared-thing") {
+      // Shared things (V3): any active member incl. Observer
+      // books a time window for a thing, with a purpose.
+      // The booking IS confirmed at creation — there is no
+      // propose/confirm flow; the conflict check IS the
+      // gate. The thing must be live (404
+      // shared_thing_not_found; removed 409
+      // shared_thing_closed), the purpose 1-200 chars (400
+      // invalid_shared_thing_purpose), the times real ISO
+      // datetimes (400 invalid_shared_thing_times), the
+      // start in the future (400
+      // invalid_shared_thing_start) and the end after the
+      // start (400 invalid_shared_thing_end). The booker's
+      // OWN availability over the window is checked (the
+      // carpooling shape — busy 409
+      // shared_thing_booker_busy; a newer free answer
+      // covering the window clears it; no answer never
+      // blocks; free_busy_stale on means only fresh rows
+      // decide; never another member's rows). An overlapping
+      // BOOKED booking for the same thing refuses it, 409
+      // shared_thing_unavailable — first confirmed wins;
+      // cancelling frees the window; back-to-back bookings
+      // do not overlap. At most 20 upcoming bookings per
+      // booker per group (400
+      // shared_thing_booking_limit_reached). Deliberate
+      // non-checks: a booking is not a trip (no
+      // max_travel_minutes check) and not a proposal (no
+      // household-limits check). Gated on the
+      // `shared_things` flag. Post bucket (G14). Audit
+      // shared_thing_booked (ids only). Returns {booking}
+      // (201).
+      const thingId = body.thing_id;
+      if (typeof thingId !== "string" || !UUID_RE.test(thingId)) return json({ error: "invalid_shared_thing_id" }, 400);
+      const { data: thingRow } = await db.from("shared_things").select("id,group_id,created_by,name,notes,created_at,updated_at,deleted_at").eq("id", thingId).maybeSingle();
+      if (!thingRow) return json({ error: "shared_thing_not_found" }, 404);
+      const thing = thingRow as SharedThingRow;
+      const groupId = thing.group_id;
+      const m = await requireMember(db, tok, groupId, false);
+      if (m instanceof Response) return m;
+      if (tok.kind === "api" && !(tok.scopes ?? []).includes("write")) return json({ error: "forbidden", detail: "this API token has read scope only" }, 403);
+      if (!(await featureEnabled(db, groupId, "shared_things"))) return featureGate("shared_things");
+      if (thing.deleted_at !== null) return json({ error: "shared_thing_closed", detail: "this thing is no longer registered" }, 409);
+      const purpose = typeof body.purpose === "string" ? body.purpose.trim() : "";
+      if (purpose.length < 1 || purpose.length > 200) return json({ error: "invalid_shared_thing_purpose", detail: "purpose must be 1-200 characters" }, 400);
+      const startRaw = typeof body.start_at === "string" ? body.start_at : "";
+      const endRaw = typeof body.end_at === "string" ? body.end_at : "";
+      if (!isValidSharedThingTime(startRaw) || !isValidSharedThingTime(endRaw)) return json({ error: "invalid_shared_thing_times", detail: "start_at and end_at must be ISO datetimes" }, 400);
+      const startAt = new Date(startRaw).toISOString();
+      const endAt = new Date(endRaw).toISOString();
+      const nowIso = new Date().toISOString();
+      if (startAt <= nowIso) return json({ error: "invalid_shared_thing_start", detail: "start must be in the future" }, 400);
+      if (endAt <= startAt) return json({ error: "invalid_shared_thing_end", detail: "end must be after start" }, 400);
+      const busy = await checkSharedThingWindow(db, groupId, tok.user_id, startAt, endAt);
+      if (busy === "busy") return json({ error: "shared_thing_booker_busy", detail: "you are busy over that window" }, 409);
+      const existing = await allSharedThingBookings(db, [thingId]);
+      if (existing.some((r) => r.status === "booked" && sharedThingWindowsOverlap(r.start_at, r.end_at, startAt, endAt))) return json({ error: "shared_thing_unavailable", detail: "this thing is already booked for that window" }, 409);
+      const myUpcoming = (await allGroupSharedThingBookings(db, groupId)).filter((r) => r.booker_id === tok.user_id && r.status === "booked" && r.end_at > nowIso);
+      if (myUpcoming.length >= SHARED_THING_MAX_UPCOMING_BOOKINGS) return json({ error: "shared_thing_booking_limit_reached", detail: "at most 20 upcoming bookings per person per group" }, 400);
+      const postLimited = await checkRateLimit(db, `bp:post:u:${tok.user_id}:g:${groupId}`, RATE_LIMITS.post, "posts", { groupId, actorId: tok.user_id });
+      if (postLimited) return postLimited;
+      const { data: inserted, error } = await db.from("shared_thing_bookings").insert({ thing_id: thingId, group_id: groupId, booker_id: tok.user_id, thing: thing.name, purpose, start_at: startAt, end_at: endAt }).select("id,thing_id,group_id,booker_id,thing,purpose,start_at,end_at,status,created_at,updated_at,cancelled_at").single();
+      if (error || !inserted) return json({ error: "shared_thing_book_failed" }, 400);
+      const booking = inserted as SharedThingBookingRow;
+      const names = await fetchNames(db, [tok.user_id]);
+      await db.from("audit_log").insert({ group_id: groupId, actor_id: tok.user_id, action: "shared_thing_booked", target_id: booking.id, details: { booking_id: booking.id, thing_id: thingId } });
+      return json({ booking: shapeSharedThingBooking(booking, names.get(tok.user_id) ?? null) }, 201);
+    }
+    if (body.action === "list-shared-thing-bookings") {
+      // Shared things (V3), read-only: the group's bookings.
+      // my_bookings — the caller's own bookings, each with
+      // the thing + purpose + window + status.
+      // thing_bookings — EVERY booking in the group, each
+      // with booker_name + purpose + window + status. The
+      // whole calendar is group-visible by design (the
+      // swaps precedent): a shared thing's calendar only
+      // works if the group can see who has the thing and
+      // when; the protection is the conflict check, not
+      // secrecy. Any active member incl. Observer. NOT
+      // gated on the `shared_things` flag — the
+      // swaps/handovers/list-runs/list-trips/list-borrow
+      // precedent: the group must always see the bookings
+      // it agreed. Not rate-limited: reads are not limited
+      // (G14).
+      const groupId = body.group_id;
+      if (typeof groupId !== "string" || !UUID_RE.test(groupId)) return json({ error: "invalid_group_id" }, 400);
+      const m = await requireMember(db, tok, groupId, false);
+      if (m instanceof Response) return m;
+      const bookings = await allGroupSharedThingBookings(db, groupId);
+      const bookerIds = [...new Set(bookings.map((r) => r.booker_id))];
+      const names = bookerIds.length > 0 ? await fetchNames(db, bookerIds) : new Map<string, string>();
+      const shape = (r: SharedThingBookingRow) => shapeSharedThingBooking(r, names.get(r.booker_id) ?? null);
+      return json({ group_id: groupId, my_bookings: bookings.filter((r) => r.booker_id === tok.user_id).map(shape), thing_bookings: bookings.map(shape) });
+    }
+    if (body.action === "cancel-shared-thing-booking") {
+      // Shared things (V3): the booker cancels their own
+      // booked booking, or the group Owner/Admin cancels
+      // any booked booking. Cancelling frees the window: a
+      // cancelled booking never blocks. A cancelled
+      // booking is terminal for that row — re-book with a
+      // new booking. Anyone else, or a cancelled booking,
+      // is 404 shared_thing_booking_not_found — never
+      // distinguishing. Gated on the `shared_things` flag.
+      // Post bucket (G14). Audit
+      // shared_thing_booking_cancelled (ids only). Returns
+      // {booking}.
+      const bookingId = body.booking_id;
+      if (typeof bookingId !== "string" || !UUID_RE.test(bookingId)) return json({ error: "invalid_shared_thing_booking_id" }, 400);
+      const { data: bookingRow } = await db.from("shared_thing_bookings").select("id,thing_id,group_id,booker_id,thing,purpose,start_at,end_at,status,created_at,updated_at,cancelled_at").eq("id", bookingId).maybeSingle();
+      if (!bookingRow) return json({ error: "shared_thing_booking_not_found" }, 404);
+      const booking = bookingRow as SharedThingBookingRow;
+      const groupId = booking.group_id;
+      const m = await requireMember(db, tok, groupId, false);
+      if (m instanceof Response) return m;
+      if (tok.kind === "api" && !(tok.scopes ?? []).includes("write")) return json({ error: "forbidden", detail: "this API token has read scope only" }, 403);
+      if (!(await featureEnabled(db, groupId, "shared_things"))) return featureGate("shared_things");
+      const isOwnerOrAdmin = m.role === "Owner" || m.role === "Admin";
+      if (booking.booker_id !== tok.user_id && !isOwnerOrAdmin) return json({ error: "shared_thing_booking_not_found" }, 404);
+      if (booking.status !== "booked") return json({ error: "shared_thing_booking_not_found" }, 404);
+      const postLimited = await checkRateLimit(db, `bp:post:u:${tok.user_id}:g:${groupId}`, RATE_LIMITS.post, "posts", { groupId, actorId: tok.user_id });
+      if (postLimited) return postLimited;
+      const now = new Date().toISOString();
+      const { error } = await db.from("shared_thing_bookings").update({ status: "cancelled", cancelled_at: now, updated_at: now }).eq("id", bookingId).eq("status", "booked");
+      if (error) return json({ error: "shared_thing_booking_cancel_failed" }, 400);
+      const names = await fetchNames(db, [booking.booker_id]);
+      await db.from("audit_log").insert({ group_id: groupId, actor_id: tok.user_id, action: "shared_thing_booking_cancelled", target_id: bookingId, details: { booking_id: bookingId, thing_id: booking.thing_id } });
+      return json({ booking: shapeSharedThingBooking({ ...booking, status: "cancelled", cancelled_at: now, updated_at: now }, names.get(booking.booker_id) ?? null) });
+    }
+
+    if (body.action === "create-group-order") {
+      // Group orders (V3): any active writer opens a group
+      // order — a takeaway or a bulk buy — and becomes its
+      // collector (exactly one collector per order). Title
+      // 1-200 chars (400 invalid_group_order_title), kind
+      // takeaway | bulk (400 invalid_group_order_kind),
+      // currency a 3-letter ISO code default SGD (400
+      // invalid_currency, the parseCurrencyCode rule),
+      // delivery fee 0 or more (400
+      // invalid_group_order_fee — 0 is allowed, so this
+      // uses parseGroupOrderMoney, not parseMoney), note
+      // optional 1-500 chars (400 invalid_group_order_note).
+      // At most 5 open-or-closed orders per collector per
+      // group (400 group_order_limit_reached). Gated on the
+      // `group_orders` flag. Post bucket (G14). Audit
+      // group_order_created (the order id only). Returns
+      // {order} (201).
+      const groupId = body.group_id;
+      if (typeof groupId !== "string" || !UUID_RE.test(groupId)) return json({ error: "invalid_group_id" }, 400);
+      const m = await requireMember(db, tok, groupId, true);
+      if (m instanceof Response) return m;
+      if (tok.kind === "api" && !(tok.scopes ?? []).includes("write")) return json({ error: "forbidden", detail: "this API token has read scope only" }, 403);
+      if (!(await featureEnabled(db, groupId, "group_orders"))) return featureGate("group_orders");
+      const title = typeof body.title === "string" ? body.title.trim() : "";
+      if (title.length < 1 || title.length > 200) return json({ error: "invalid_group_order_title", detail: "title must be 1-200 characters" }, 400);
+      const kind = typeof body.kind === "string" ? body.kind.trim().toLowerCase() : "takeaway";
+      if (kind !== "takeaway" && kind !== "bulk") return json({ error: "invalid_group_order_kind", detail: "kind must be takeaway or bulk" }, 400);
+      let currency = "SGD";
+      if (body.currency !== undefined && body.currency !== null) {
+        const c = parseCurrencyCode(body.currency);
+        if (c === null) return json({ error: "invalid_currency", detail: "currency must be a 3-letter code, like SGD" }, 400);
+        currency = c;
+      }
+      let feeCents = 0;
+      if (body.delivery_fee !== undefined && body.delivery_fee !== null) {
+        const fee = parseGroupOrderMoney(body.delivery_fee);
+        if (fee === null) return json({ error: "invalid_group_order_fee", detail: "delivery fee must be 0 or more with at most 2 decimals" }, 400);
+        feeCents = toCents(fee);
+      }
+      let note: string | null = null;
+      if (body.note !== undefined && body.note !== null) {
+        note = typeof body.note === "string" ? body.note.trim() : "";
+        if (note.length < 1 || note.length > 500) return json({ error: "invalid_group_order_note", detail: "note must be 1-500 characters" }, 400);
+      }
+      const { data: myOrders } = await db.from("group_orders").select("id").eq("group_id", groupId).eq("collector_id", tok.user_id).in("status", ["open", "closed"]);
+      if ((((myOrders ?? []) as { id: string }[]).length) >= GROUP_ORDER_MAX_OPEN_ORDERS) return json({ error: "group_order_limit_reached", detail: "at most 5 open orders per collector per group" }, 400);
+      const postLimited = await checkRateLimit(db, `bp:post:u:${tok.user_id}:g:${groupId}`, RATE_LIMITS.post, "posts", { groupId, actorId: tok.user_id });
+      if (postLimited) return postLimited;
+      const { data: inserted, error } = await db.from("group_orders").insert({ group_id: groupId, collector_id: tok.user_id, title, kind, currency, delivery_fee_cents: feeCents, note }).select("id,group_id,collector_id,title,kind,currency,delivery_fee_cents,note,status,expense_id,created_at,updated_at,closed_at,collected_at,settled_at,cancelled_at").single();
+      if (error || !inserted) return json({ error: "group_order_create_failed" }, 400);
+      const order = inserted as GroupOrderRow;
+      const names = await fetchNames(db, [tok.user_id]);
+      await db.from("audit_log").insert({ group_id: groupId, actor_id: tok.user_id, action: "group_order_created", target_id: order.id, details: { order_id: order.id } });
+      return json({ order: shapeGroupOrder(order, names.get(tok.user_id) ?? null, [], names, false) }, 201);
+    }
+    if (body.action === "add-order-item") {
+      // Group orders (V3): add one line to an open order —
+      // what is wanted (item 1-200 chars), how many
+      // (quantity 1-99, default 1), the unit price where
+      // known (0 or more in the order currency — 0 is a
+      // free item, so this uses parseGroupOrderMoney, not
+      // parseMoney), how it is wanted (preferences,
+      // optional 1-200 chars), what is acceptable instead
+      // (substitutes, optional 1-200 chars), and the most
+      // the requester will pay for this line in total
+      // (spending_limit, 0 or more). Any active member,
+      // Observer included — an item is the orderer's own
+      // data, like an errand or a help offer. A price
+      // whose line total exceeds the spending limit is
+      // refused 400 group_order_over_limit. At most 20
+      // live items per person per order (400
+      // group_order_item_limit_reached). The order must
+      // be open (409 group_order_not_open). Gated on the
+      // `group_orders` flag. Post bucket (G14). Audit
+      // group_order_item_added (ids only). Returns {item}
+      // (201).
+      const orderId = body.order_id;
+      if (typeof orderId !== "string" || !UUID_RE.test(orderId)) return json({ error: "invalid_group_order_id" }, 400);
+      const { data: orderRow } = await db.from("group_orders").select("id,group_id,collector_id,title,kind,currency,delivery_fee_cents,note,status,expense_id,created_at,updated_at,closed_at,collected_at,settled_at,cancelled_at").eq("id", orderId).maybeSingle();
+      if (!orderRow) return json({ error: "group_order_not_found" }, 404);
+      const order = orderRow as GroupOrderRow;
+      const groupId = order.group_id;
+      const m = await requireMember(db, tok, groupId, false);
+      if (m instanceof Response) return m;
+      if (tok.kind === "api" && !(tok.scopes ?? []).includes("write")) return json({ error: "forbidden", detail: "this API token has read scope only" }, 403);
+      if (!(await featureEnabled(db, groupId, "group_orders"))) return featureGate("group_orders");
+      if (order.status !== "open") return json({ error: "group_order_not_open", detail: "items can only be added while the order is open" }, 409);
+      const item = typeof body.item === "string" ? body.item.trim() : "";
+      if (item.length < 1 || item.length > 200) return json({ error: "invalid_group_order_item", detail: "item must be 1-200 characters" }, 400);
+      let quantity = 1;
+      if (body.quantity !== undefined && body.quantity !== null) {
+        if (typeof body.quantity !== "number" || !Number.isInteger(body.quantity) || body.quantity < 1 || body.quantity > 99) return json({ error: "invalid_group_order_quantity", detail: "quantity must be an integer 1-99" }, 400);
+        quantity = body.quantity;
+      }
+      let priceCents: number | null = null;
+      if (body.price !== undefined && body.price !== null) {
+        const price = parseGroupOrderMoney(body.price);
+        if (price === null) return json({ error: "invalid_group_order_price", detail: "price must be 0 or more with at most 2 decimals" }, 400);
+        priceCents = toCents(price);
+      }
+      let preferences: string | null = null;
+      if (body.preferences !== undefined && body.preferences !== null) {
+        preferences = typeof body.preferences === "string" ? body.preferences.trim() : "";
+        if (preferences.length < 1 || preferences.length > 200) return json({ error: "invalid_group_order_preferences", detail: "preferences must be 1-200 characters" }, 400);
+      }
+      let substitutes: string | null = null;
+      if (body.substitutes !== undefined && body.substitutes !== null) {
+        substitutes = typeof body.substitutes === "string" ? body.substitutes.trim() : "";
+        if (substitutes.length < 1 || substitutes.length > 200) return json({ error: "invalid_group_order_substitutes", detail: "substitutes must be 1-200 characters" }, 400);
+      }
+      let limitCents: number | null = null;
+      if (body.spending_limit !== undefined && body.spending_limit !== null) {
+        const limit = parseGroupOrderMoney(body.spending_limit);
+        if (limit === null) return json({ error: "invalid_group_order_spending_limit", detail: "spending limit must be 0 or more with at most 2 decimals" }, 400);
+        limitCents = toCents(limit);
+      }
+      if (priceCents !== null && limitCents !== null && priceCents * quantity > limitCents) return json({ error: "group_order_over_limit", detail: "this line costs more than its spending limit" }, 400);
+      const { data: mine } = await db.from("group_order_items").select("id").eq("order_id", orderId).eq("user_id", tok.user_id).is("deleted_at", null);
+      if ((((mine ?? []) as { id: string }[]).length) >= GROUP_ORDER_MAX_ITEMS_PER_PERSON) return json({ error: "group_order_item_limit_reached", detail: "at most 20 items per person per order" }, 400);
+      const postLimited = await checkRateLimit(db, `bp:post:u:${tok.user_id}:g:${groupId}`, RATE_LIMITS.post, "posts", { groupId, actorId: tok.user_id });
+      if (postLimited) return postLimited;
+      const { data: inserted, error } = await db.from("group_order_items").insert({ order_id: orderId, group_id: groupId, user_id: tok.user_id, item, quantity, price_cents: priceCents, preferences, substitutes, spending_limit_cents: limitCents }).select("id,order_id,group_id,user_id,item,quantity,price_cents,preferences,substitutes,spending_limit_cents,created_at,updated_at,deleted_at").single();
+      if (error || !inserted) return json({ error: "group_order_item_add_failed" }, 400);
+      const row = inserted as GroupOrderItemRow;
+      const names = await fetchNames(db, [tok.user_id]);
+      await db.from("audit_log").insert({ group_id: groupId, actor_id: tok.user_id, action: "group_order_item_added", target_id: row.id, details: { item_id: row.id, order_id: orderId } });
+      return json({ item: shapeGroupOrderItem(row, names.get(tok.user_id) ?? null) }, 201);
+    }
+    if (body.action === "remove-order-item") {
+      // Group orders (V3): the item's owner, or
+      // Owner/Admin for any item, removes a line from an
+      // open order (soft-delete — the order keeps its
+      // items as history when it is cancelled). Anyone
+      // else, or an already-removed item, is 404
+      // group_order_item_not_found — never distinguishing.
+      // The order must be open (409
+      // group_order_not_open). Gated on the `group_orders`
+      // flag. Post bucket (G14). Audit
+      // group_order_item_removed (ids only). Returns
+      // {item}.
+      const itemId = body.item_id;
+      if (typeof itemId !== "string" || !UUID_RE.test(itemId)) return json({ error: "invalid_group_order_item_id" }, 400);
+      const { data: itemRow } = await db.from("group_order_items").select("id,order_id,group_id,user_id,item,quantity,price_cents,preferences,substitutes,spending_limit_cents,created_at,updated_at,deleted_at").eq("id", itemId).maybeSingle();
+      if (!itemRow) return json({ error: "group_order_item_not_found" }, 404);
+      const item = itemRow as GroupOrderItemRow;
+      const groupId = item.group_id;
+      const m = await requireMember(db, tok, groupId, false);
+      if (m instanceof Response) return m;
+      if (tok.kind === "api" && !(tok.scopes ?? []).includes("write")) return json({ error: "forbidden", detail: "this API token has read scope only" }, 403);
+      if (!(await featureEnabled(db, groupId, "group_orders"))) return featureGate("group_orders");
+      const isOwnerOrAdmin = m.role === "Owner" || m.role === "Admin";
+      if (item.user_id !== tok.user_id && !isOwnerOrAdmin) return json({ error: "group_order_item_not_found" }, 404);
+      if (item.deleted_at !== null) return json({ error: "group_order_item_not_found" }, 404);
+      const { data: orderRow } = await db.from("group_orders").select("status").eq("id", item.order_id).maybeSingle();
+      if (!orderRow || (orderRow as { status: string }).status !== "open") return json({ error: "group_order_not_open", detail: "items can only be removed while the order is open" }, 409);
+      const postLimited = await checkRateLimit(db, `bp:post:u:${tok.user_id}:g:${groupId}`, RATE_LIMITS.post, "posts", { groupId, actorId: tok.user_id });
+      if (postLimited) return postLimited;
+      const now = new Date().toISOString();
+      const { error } = await db.from("group_order_items").update({ deleted_at: now, updated_at: now }).eq("id", itemId).is("deleted_at", null);
+      if (error) return json({ error: "group_order_item_remove_failed" }, 400);
+      const names = await fetchNames(db, [item.user_id]);
+      await db.from("audit_log").insert({ group_id: groupId, actor_id: tok.user_id, action: "group_order_item_removed", target_id: itemId, details: { item_id: itemId, order_id: item.order_id } });
+      return json({ item: shapeGroupOrderItem({ ...item, deleted_at: now, updated_at: now }, names.get(item.user_id) ?? null) });
+    }
+    if (body.action === "list-group-orders") {
+      // Group orders (V3), read-only: the group's orders.
+      // my_orders — the orders the caller collects, each
+      // with its items, per-person totals, the delivery
+      // fee share, and expense_live. orders — EVERY order
+      // in the group, same shape. Orders are
+      // group-visible by design (the swaps precedent):
+      // everyone needs to see the order to add to it,
+      // and the collector needs to see every line to
+      // approve and buy it — visibility is the point,
+      // the gate is the collector's approval. Any active
+      // member incl. Observer. NOT gated on the
+      // `group_orders` flag — the
+      // swaps/handovers/list-runs/list-trips/list-borrow/
+      // list-shared-things precedent: the group must
+      // always see the orders it agreed. Not rate-limited:
+      // reads are not limited (G14).
+      const groupId = body.group_id;
+      if (typeof groupId !== "string" || !UUID_RE.test(groupId)) return json({ error: "invalid_group_id" }, 400);
+      const m = await requireMember(db, tok, groupId, false);
+      if (m instanceof Response) return m;
+      const orders = await allGroupOrders(db, groupId);
+      const items = await allGroupOrderItems(db, orders.map((o) => o.id));
+      const itemsByOrder = new Map<string, GroupOrderItemRow[]>();
+      for (const it of items) {
+        const list = itemsByOrder.get(it.order_id) ?? [];
+        list.push(it);
+        itemsByOrder.set(it.order_id, list);
+      }
+      const expenseIds = [...new Set(orders.map((o) => o.expense_id).filter((x): x is string => x !== null))];
+      const expenseLive = new Map<string, boolean>();
+      if (expenseIds.length > 0) {
+        const { data: expRows } = await db.from("expenses").select("id,deleted_at").in("id", expenseIds);
+        for (const e of ((expRows ?? []) as { id: string; deleted_at: string | null }[])) expenseLive.set(e.id, e.deleted_at === null);
+      }
+      const nameIds = [...new Set([...orders.map((o) => o.collector_id), ...items.map((it) => it.user_id)])];
+      const names = nameIds.length > 0 ? await fetchNames(db, nameIds) : new Map<string, string>();
+      const shape = (o: GroupOrderRow) => shapeGroupOrder(o, names.get(o.collector_id) ?? null, itemsByOrder.get(o.id) ?? [], names, o.expense_id !== null && (expenseLive.get(o.expense_id) ?? false));
+      return json({ group_id: groupId, my_orders: orders.filter((o) => o.collector_id === tok.user_id).map(shape), orders: orders.map(shape) });
+    }
+    if (body.action === "close-group-order") {
+      // Group orders (V3): the collector, or Owner/Admin
+      // for any order, approves the complete order for
+      // purchase — the approve-before-buy gate: nothing
+      // is ever bought without the collector approving
+      // the complete order. The order must be open (409
+      // group_order_not_open). An order with no items
+      // cannot close (409 group_order_empty). Optional
+      // `prices` {item_id: unit price} fills unpriced
+      // items (an unknown item id is 400
+      // invalid_group_order_item_id, a bad price 400
+      // invalid_group_order_price) and optional
+      // `delivery_fee` sets the final fee (400
+      // invalid_group_order_fee). An item still unpriced
+      // after the fill cannot close (409
+      // group_order_unpriced_items, with unpriced_count).
+      // A price that pushes a line over its spending
+      // limit cannot close (409 group_order_over_limit).
+      // Gated on the `group_orders` flag. Post bucket
+      // (G14). Audit group_order_closed (ids only).
+      // Returns {order} (with totals).
+      const orderId = body.order_id;
+      if (typeof orderId !== "string" || !UUID_RE.test(orderId)) return json({ error: "invalid_group_order_id" }, 400);
+      const { data: orderRow } = await db.from("group_orders").select("id,group_id,collector_id,title,kind,currency,delivery_fee_cents,note,status,expense_id,created_at,updated_at,closed_at,collected_at,settled_at,cancelled_at").eq("id", orderId).maybeSingle();
+      if (!orderRow) return json({ error: "group_order_not_found" }, 404);
+      const order = orderRow as GroupOrderRow;
+      const groupId = order.group_id;
+      const m = await requireMember(db, tok, groupId, true);
+      if (m instanceof Response) return m;
+      if (tok.kind === "api" && !(tok.scopes ?? []).includes("write")) return json({ error: "forbidden", detail: "this API token has read scope only" }, 403);
+      if (!(await featureEnabled(db, groupId, "group_orders"))) return featureGate("group_orders");
+      const isOwnerOrAdmin = m.role === "Owner" || m.role === "Admin";
+      if (order.collector_id !== tok.user_id && !isOwnerOrAdmin) return json({ error: "forbidden", detail: "only the collector or a group Owner/Admin can close this order" }, 403);
+      if (order.status !== "open") return json({ error: "group_order_not_open", detail: "only an open order can be closed" }, 409);
+      const items = await allLiveGroupOrderItems(db, orderId);
+      if (items.length === 0) return json({ error: "group_order_empty", detail: "an order with no items cannot be closed" }, 409);
+      let feeCents = order.delivery_fee_cents;
+      if (body.delivery_fee !== undefined && body.delivery_fee !== null) {
+        const fee = parseGroupOrderMoney(body.delivery_fee);
+        if (fee === null) return json({ error: "invalid_group_order_fee", detail: "delivery fee must be 0 or more with at most 2 decimals" }, 400);
+        feeCents = toCents(fee);
+      }
+      const priced = new Map<string, number>();
+      if (body.prices !== undefined && body.prices !== null) {
+        if (typeof body.prices !== "object" || Array.isArray(body.prices)) return json({ error: "invalid_group_order_prices", detail: "prices must be an object of item_id to unit price" }, 400);
+        for (const [itemId, raw] of Object.entries(body.prices as Record<string, unknown>)) {
+          if (!items.some((it) => it.id === itemId)) return json({ error: "invalid_group_order_item_id", detail: "prices names an item that is not on this order" }, 400);
+          const price = parseGroupOrderMoney(raw);
+          if (price === null) return json({ error: "invalid_group_order_price", detail: "price must be 0 or more with at most 2 decimals" }, 400);
+          priced.set(itemId, toCents(price));
+        }
+      }
+      const resolved = items.map((it) => ({ ...it, price_cents: priced.has(it.id) ? (priced.get(it.id) as number) : it.price_cents }));
+      const unpriced = resolved.filter((it) => it.price_cents === null);
+      if (unpriced.length > 0) return json({ error: "group_order_unpriced_items", detail: "every item needs a price before the order can close", unpriced_count: unpriced.length, unpriced_item_ids: unpriced.map((it) => it.id) }, 409);
+      const over = resolved.find((it) => it.spending_limit_cents !== null && (it.price_cents as number) * it.quantity > (it.spending_limit_cents as number));
+      if (over) return json({ error: "group_order_over_limit", detail: "a price pushes a line over its spending limit", item_id: over.id }, 409);
+      const postLimited = await checkRateLimit(db, `bp:post:u:${tok.user_id}:g:${groupId}`, RATE_LIMITS.post, "posts", { groupId, actorId: tok.user_id });
+      if (postLimited) return postLimited;
+      const now = new Date().toISOString();
+      for (const [itemId, cents] of priced) {
+        await db.from("group_order_items").update({ price_cents: cents, updated_at: now }).eq("id", itemId).is("deleted_at", null);
+      }
+      const { error } = await db.from("group_orders").update({ status: "closed", closed_at: now, delivery_fee_cents: feeCents, updated_at: now }).eq("id", orderId).eq("status", "open");
+      if (error) return json({ error: "group_order_close_failed" }, 400);
+      const names = await fetchNames(db, [order.collector_id, ...resolved.map((it) => it.user_id)]);
+      await db.from("audit_log").insert({ group_id: groupId, actor_id: tok.user_id, action: "group_order_closed", target_id: orderId, details: { order_id: orderId } });
+      return json({ order: shapeGroupOrder({ ...order, status: "closed", closed_at: now, delivery_fee_cents: feeCents, updated_at: now }, names.get(order.collector_id) ?? null, resolved, names, false) });
+    }
+    if (body.action === "collect-group-order") {
+      // Group orders (V3): the collector, or Owner/Admin
+      // for any order, marks a closed order collected —
+      // delivered / picked up. The order must be closed
+      // (409 group_order_not_closed). Gated on the
+      // `group_orders` flag. Post bucket (G14). Audit
+      // group_order_collected (ids only). Returns {order}.
+      const orderId = body.order_id;
+      if (typeof orderId !== "string" || !UUID_RE.test(orderId)) return json({ error: "invalid_group_order_id" }, 400);
+      const { data: orderRow } = await db.from("group_orders").select("id,group_id,collector_id,title,kind,currency,delivery_fee_cents,note,status,expense_id,created_at,updated_at,closed_at,collected_at,settled_at,cancelled_at").eq("id", orderId).maybeSingle();
+      if (!orderRow) return json({ error: "group_order_not_found" }, 404);
+      const order = orderRow as GroupOrderRow;
+      const groupId = order.group_id;
+      const m = await requireMember(db, tok, groupId, true);
+      if (m instanceof Response) return m;
+      if (tok.kind === "api" && !(tok.scopes ?? []).includes("write")) return json({ error: "forbidden", detail: "this API token has read scope only" }, 403);
+      if (!(await featureEnabled(db, groupId, "group_orders"))) return featureGate("group_orders");
+      const isOwnerOrAdmin = m.role === "Owner" || m.role === "Admin";
+      if (order.collector_id !== tok.user_id && !isOwnerOrAdmin) return json({ error: "forbidden", detail: "only the collector or a group Owner/Admin can collect this order" }, 403);
+      if (order.status !== "closed") return json({ error: "group_order_not_closed", detail: "only a closed order can be collected" }, 409);
+      const postLimited = await checkRateLimit(db, `bp:post:u:${tok.user_id}:g:${groupId}`, RATE_LIMITS.post, "posts", { groupId, actorId: tok.user_id });
+      if (postLimited) return postLimited;
+      const now = new Date().toISOString();
+      const { error } = await db.from("group_orders").update({ status: "collected", collected_at: now, updated_at: now }).eq("id", orderId).eq("status", "closed");
+      if (error) return json({ error: "group_order_collect_failed" }, 400);
+      const items = await allLiveGroupOrderItems(db, orderId);
+      const names = await fetchNames(db, [order.collector_id, ...items.map((it) => it.user_id)]);
+      await db.from("audit_log").insert({ group_id: groupId, actor_id: tok.user_id, action: "group_order_collected", target_id: orderId, details: { order_id: orderId } });
+      return json({ order: shapeGroupOrder({ ...order, status: "collected", collected_at: now, updated_at: now }, names.get(order.collector_id) ?? null, items, names, false) });
+    }
+    if (body.action === "settle-group-order") {
+      // Group orders (V3): the collector, or Owner/Admin
+      // for any order, settles a collected order by
+      // creating ONE expense through the expenses
+      // settle-up — payer = the collector, amount = the
+      // order total, currency = the order currency, split
+      // = by_item, one item per orderer {label, amount:
+      // their total, participants: [that orderer]} — the
+      // same validateSplit create-expense runs. The order
+      // must be collected (409 group_order_not_collected);
+      // an already-settled order is 409
+      // group_order_already_settled. Settling ALSO needs
+      // the expenses flag ON — 403 feature_disabled
+      // naming expenses when it is off. Every orderer
+      // must still be an active member, else 409
+      // group_order_settle_blocked — their share is
+      // settled outside the platform. The total must be
+      // above zero, else 409 group_order_nothing_to_settle
+      // (an expense amount must be positive). The 200
+      // live-expenses cap applies (400
+      // expense_limit_reached). The order's prices are as
+      // listed — the platform never adds GST or a service
+      // charge to an order. Gated on the `group_orders`
+      // flag. Post bucket (G14). Audit
+      // group_order_settled + expense_created. Returns
+      // {order, expense, totals}.
+      const orderId = body.order_id;
+      if (typeof orderId !== "string" || !UUID_RE.test(orderId)) return json({ error: "invalid_group_order_id" }, 400);
+      const { data: orderRow } = await db.from("group_orders").select("id,group_id,collector_id,title,kind,currency,delivery_fee_cents,note,status,expense_id,created_at,updated_at,closed_at,collected_at,settled_at,cancelled_at").eq("id", orderId).maybeSingle();
+      if (!orderRow) return json({ error: "group_order_not_found" }, 404);
+      const order = orderRow as GroupOrderRow;
+      const groupId = order.group_id;
+      const m = await requireMember(db, tok, groupId, true);
+      if (m instanceof Response) return m;
+      if (tok.kind === "api" && !(tok.scopes ?? []).includes("write")) return json({ error: "forbidden", detail: "this API token has read scope only" }, 403);
+      if (!(await featureEnabled(db, groupId, "group_orders"))) return featureGate("group_orders");
+      const isOwnerOrAdmin = m.role === "Owner" || m.role === "Admin";
+      if (order.collector_id !== tok.user_id && !isOwnerOrAdmin) return json({ error: "forbidden", detail: "only the collector or a group Owner/Admin can settle this order" }, 403);
+      if (order.status === "settled") return json({ error: "group_order_already_settled", detail: "this order is already settled" }, 409);
+      if (order.status !== "collected") return json({ error: "group_order_not_collected", detail: "only a collected order can be settled" }, 409);
+      if (!(await featureEnabled(db, groupId, "expenses"))) return json({ error: "feature_disabled", detail: "expenses is off for this group — enable expenses to settle this order" }, 403);
+      const items = await allLiveGroupOrderItems(db, orderId);
+      const { totals, order_total_cents } = groupOrderTotals(items, order.delivery_fee_cents);
+      if (order_total_cents <= 0) return json({ error: "group_order_nothing_to_settle", detail: "the order total is zero — there is nothing to settle" }, 409);
+      for (const t of totals) {
+        if (!(await isActiveMember(db, groupId, t.user_id))) return json({ error: "group_order_settle_blocked", detail: "an orderer has left the group — settle their share outside the platform" }, 409);
+      }
+      const names = await fetchNames(db, [order.collector_id, ...totals.map((t) => t.user_id)]);
+      const split: SplitDef = { type: "by_item", items: totals.map((t) => ({ label: `${names.get(t.user_id) ?? "Someone"}'s order`, amount: t.total_cents / 100, participants: [t.user_id] })) };
+      const splitRes = await validateSplit(db, groupId, split, order_total_cents);
+      if ("error" in splitRes) return json({ error: "invalid_split", detail: "the order split does not add up" }, 400);
+      const { data: existing } = await db.from("expenses").select("id").eq("group_id", groupId).is("deleted_at", null);
+      if ((((existing ?? []) as { id: string }[]).length) >= 200) return json({ error: "expense_limit_reached", detail: "a group can have at most 200 live expenses" }, 400);
+      const postLimited = await checkRateLimit(db, `bp:post:u:${tok.user_id}:g:${groupId}`, RATE_LIMITS.post, "posts", { groupId, actorId: tok.user_id });
+      if (postLimited) return postLimited;
+      const title = `Group order: ${order.title}`;
+      const { data: expData, error: expError } = await db.from("expenses").insert({ group_id: groupId, created_by: tok.user_id, title, note: null, payer_id: order.collector_id, amount: order_total_cents / 100, currency: order.currency, split: splitRes.split, pre_tax_subtotal: null, service_charge_rate: null, service_charge_amount: null, gst_rate: null, gst_amount: null }).select().single();
+      if (expError || !expData) return json({ error: "group_order_settle_failed" }, 400);
+      const expense = expData as ExpenseRow;
+      const now = new Date().toISOString();
+      const { error } = await db.from("group_orders").update({ status: "settled", settled_at: now, expense_id: expense.id, updated_at: now }).eq("id", orderId).eq("status", "collected");
+      if (error) return json({ error: "group_order_settle_failed" }, 400);
+      await db.from("audit_log").insert({ group_id: groupId, actor_id: tok.user_id, action: "group_order_settled", target_id: orderId, details: { order_id: orderId, expense_id: expense.id } });
+      await db.from("audit_log").insert({ group_id: groupId, actor_id: tok.user_id, action: "expense_created", target_id: expense.id, details: { title, amount: order_total_cents / 100, currency: order.currency } });
+      const allNames = await fetchNames(db, [tok.user_id, order.collector_id, ...splitUserIds(splitRes.split)]);
+      const totalsOut = totals.map((t) => ({ user_id: t.user_id, user_name: names.get(t.user_id) ?? null, items_total: t.items_total_cents / 100, fee_share: t.fee_share_cents / 100, total: t.total_cents / 100 }));
+      return json({ order: shapeGroupOrder({ ...order, status: "settled", settled_at: now, expense_id: expense.id, updated_at: now }, names.get(order.collector_id) ?? null, items, names, true), expense: shapeExpense(expense, allNames), totals: totalsOut, order_total: order_total_cents / 100 });
+    }
+    if (body.action === "cancel-group-order") {
+      // Group orders (V3): the collector, or Owner/Admin
+      // for any order, cancels an open or closed order —
+      // a collected, settled or cancelled order cannot be
+      // cancelled (409 group_order_not_cancellable) — a
+      // collected order cannot be un-bought. The items
+      // stay on the cancelled order as history. Gated on
+      // the `group_orders` flag. Post bucket (G14). Audit
+      // group_order_cancelled (ids only). Returns {order}.
+      const orderId = body.order_id;
+      if (typeof orderId !== "string" || !UUID_RE.test(orderId)) return json({ error: "invalid_group_order_id" }, 400);
+      const { data: orderRow } = await db.from("group_orders").select("id,group_id,collector_id,title,kind,currency,delivery_fee_cents,note,status,expense_id,created_at,updated_at,closed_at,collected_at,settled_at,cancelled_at").eq("id", orderId).maybeSingle();
+      if (!orderRow) return json({ error: "group_order_not_found" }, 404);
+      const order = orderRow as GroupOrderRow;
+      const groupId = order.group_id;
+      const m = await requireMember(db, tok, groupId, true);
+      if (m instanceof Response) return m;
+      if (tok.kind === "api" && !(tok.scopes ?? []).includes("write")) return json({ error: "forbidden", detail: "this API token has read scope only" }, 403);
+      if (!(await featureEnabled(db, groupId, "group_orders"))) return featureGate("group_orders");
+      const isOwnerOrAdmin = m.role === "Owner" || m.role === "Admin";
+      if (order.collector_id !== tok.user_id && !isOwnerOrAdmin) return json({ error: "forbidden", detail: "only the collector or a group Owner/Admin can cancel this order" }, 403);
+      if (order.status !== "open" && order.status !== "closed") return json({ error: "group_order_not_cancellable", detail: "only an open or closed order can be cancelled" }, 409);
+      const postLimited = await checkRateLimit(db, `bp:post:u:${tok.user_id}:g:${groupId}`, RATE_LIMITS.post, "posts", { groupId, actorId: tok.user_id });
+      if (postLimited) return postLimited;
+      const now = new Date().toISOString();
+      const { error } = await db.from("group_orders").update({ status: "cancelled", cancelled_at: now, updated_at: now }).eq("id", orderId).in("status", ["open", "closed"]);
+      if (error) return json({ error: "group_order_cancel_failed" }, 400);
+      const items = await allLiveGroupOrderItems(db, orderId);
+      const names = await fetchNames(db, [order.collector_id, ...items.map((it) => it.user_id)]);
+      await db.from("audit_log").insert({ group_id: groupId, actor_id: tok.user_id, action: "group_order_cancelled", target_id: orderId, details: { order_id: orderId } });
+      return json({ order: shapeGroupOrder({ ...order, status: "cancelled", cancelled_at: now, updated_at: now }, names.get(order.collector_id) ?? null, items, names, order.expense_id !== null) });
+    }
+
+    if (body.action === "create-gift") {
+      // Gifts and surprises (V3): any active writer starts
+      // a gift for a named recipient — the recipient must
+      // be an active member other than the organiser (400
+      // invalid_gift_recipient); title 1-200, 400
+      // invalid_gift_title; occasion 1-100, 400
+      // invalid_gift_occasion; currency 3-letter default
+      // SGD, 400 invalid_currency; target positive-only
+      // if given, 400 invalid_gift_target. At most 5 live
+      // gifts per organiser per group (400
+      // gift_limit_reached). Gated on the `gifts` flag.
+      // Post bucket (G14). Audit gift_created (ids only).
+      // Returns {gift} (201).
+      const groupId = body.group_id;
+      if (typeof groupId !== "string" || !UUID_RE.test(groupId)) return json({ error: "invalid_group_id" }, 400);
+      const m = await requireMember(db, tok, groupId, true);
+      if (m instanceof Response) return m;
+      if (tok.kind === "api" && !(tok.scopes ?? []).includes("write")) return json({ error: "forbidden", detail: "this API token has read scope only" }, 403);
+      if (!(await featureEnabled(db, groupId, "gifts"))) return featureGate("gifts");
+      const recipientId = body.recipient_id;
+      if (typeof recipientId !== "string" || !UUID_RE.test(recipientId)) return json({ error: "invalid_gift_recipient" }, 400);
+      if (recipientId === tok.user_id) return json({ error: "invalid_gift_recipient", detail: "the recipient must be someone other than the organiser" }, 400);
+      if (!(await isActiveMember(db, groupId, recipientId))) return json({ error: "invalid_gift_recipient", detail: "the recipient must be an active member of the group" }, 400);
+      const title = typeof body.title === "string" ? body.title.trim() : "";
+      if (title.length < 1 || title.length > 200) return json({ error: "invalid_gift_title" }, 400);
+      const occasion = body.occasion === undefined || body.occasion === null ? null : (typeof body.occasion === "string" ? body.occasion.trim() : "");
+      if (occasion !== null && (occasion.length < 1 || occasion.length > 100)) return json({ error: "invalid_gift_occasion" }, 400);
+      const currency = parseCurrencyCode(body.currency === undefined ? "SGD" : body.currency);
+      if (!currency) return json({ error: "invalid_currency" }, 400);
+      let targetCents: number | null = null;
+      if (body.target !== undefined && body.target !== null) {
+        const t = parseMoney(body.target);
+        if (t === null) return json({ error: "invalid_gift_target" }, 400);
+        targetCents = toCents(t);
+      }
+      const { data: liveGifts } = await db.from("gifts").select("id").eq("group_id", groupId).eq("organiser_id", tok.user_id).in("status", ["draft", "open", "collected", "given"]);
+      if ((((liveGifts ?? []) as { id: string }[]).length) >= GIFT_MAX_LIVE_GIFTS) return json({ error: "gift_limit_reached", detail: "an organiser can have at most 5 live gifts per group" }, 400);
+      const postLimited = await checkRateLimit(db, `bp:post:u:${tok.user_id}:g:${groupId}`, RATE_LIMITS.post, "posts", { groupId, actorId: tok.user_id });
+      if (postLimited) return postLimited;
+      const { data: giftData, error: giftError } = await db.from("gifts").insert({ group_id: groupId, organiser_id: tok.user_id, recipient_id: recipientId, title, occasion, currency, target_cents: targetCents, status: "draft" }).select().single();
+      if (giftError || !giftData) return json({ error: "gift_create_failed" }, 400);
+      const gift = giftData as GiftRow;
+      await db.from("audit_log").insert({ group_id: groupId, actor_id: tok.user_id, action: "gift_created", target_id: gift.id, details: { gift_id: gift.id } });
+      const names = await fetchNames(db, [tok.user_id, recipientId]);
+      return json({ gift: shapeGift(gift, names.get(tok.user_id) ?? null, names.get(recipientId) ?? null, [], names, false) }, 201);
+    }
+    if (body.action === "open-gift") {
+      // Gifts and surprises (V3): the organiser, or
+      // Owner/Admin for any gift, opens a draft gift for
+      // contributions — a gift that is not a draft is 409
+      // gift_not_openable. A hidden gift is 404
+      // gift_not_found, never distinguishing "no such
+      // gift" from "hidden from you". Gated on the
+      // `gifts` flag. Post bucket (G14). Audit
+      // gift_opened (ids only). Returns {gift}.
+      const giftId = body.gift_id;
+      if (typeof giftId !== "string" || !UUID_RE.test(giftId)) return json({ error: "invalid_gift_id" }, 400);
+      const { data: giftRow } = await db.from("gifts").select("id,group_id,organiser_id,recipient_id,title,occasion,currency,target_cents,status,expense_id,created_at,opened_at,collected_at,given_at,settled_at,cancelled_at").eq("id", giftId).maybeSingle();
+      if (!giftRow) return json({ error: "gift_not_found" }, 404);
+      const gift = giftRow as GiftRow;
+      const groupId = gift.group_id;
+      const m = await requireMember(db, tok, groupId, true);
+      if (m instanceof Response) return m;
+      if (tok.kind === "api" && !(tok.scopes ?? []).includes("write")) return json({ error: "forbidden", detail: "this API token has read scope only" }, 403);
+      if (!(await featureEnabled(db, groupId, "gifts"))) return featureGate("gifts");
+      const isOwnerOrAdmin = m.role === "Owner" || m.role === "Admin";
+      if (!isGiftVisibleTo(gift, tok.user_id, isOwnerOrAdmin)) return json({ error: "gift_not_found" }, 404);
+      if (gift.organiser_id !== tok.user_id && !isOwnerOrAdmin) return json({ error: "forbidden", detail: "only the organiser or a group Owner/Admin can open this gift" }, 403);
+      if (gift.status !== "draft") return json({ error: "gift_not_openable", detail: "only a draft gift can be opened" }, 409);
+      const postLimited = await checkRateLimit(db, `bp:post:u:${tok.user_id}:g:${groupId}`, RATE_LIMITS.post, "posts", { groupId, actorId: tok.user_id });
+      if (postLimited) return postLimited;
+      const now = new Date().toISOString();
+      const { error } = await db.from("gifts").update({ status: "open", opened_at: now }).eq("id", giftId).eq("status", "draft");
+      if (error) return json({ error: "gift_open_failed" }, 400);
+      const contributions = await allLiveGiftContributions(db, giftId);
+      const names = await fetchNames(db, [gift.organiser_id, gift.recipient_id, ...contributions.map((c) => c.contributor_id)]);
+      await db.from("audit_log").insert({ group_id: groupId, actor_id: tok.user_id, action: "gift_opened", target_id: giftId, details: { gift_id: giftId } });
+      return json({ gift: shapeGift({ ...gift, status: "open", opened_at: now }, names.get(gift.organiser_id) ?? null, names.get(gift.recipient_id) ?? null, contributions, names, gift.expense_id !== null) });
+    }
+    if (body.action === "contribute-gift") {
+      // Gifts and surprises (V3): any active member
+      // except the recipient, Observer included, pledges
+      // an amount in the gift currency, optionally with
+      // a gift idea 1-200 chars (400 invalid_gift_idea).
+      // The gift must be open (409 gift_not_open); the
+      // amount must be positive (400 invalid_gift_amount).
+      // Upsert — 201 on create, 200 on update. The
+      // response carries idea_duplicate_count (how many
+      // OTHER live contributions on the same gift already
+      // suggested the same idea, normalised exact text —
+      // a warning, never a refusal). The recipient
+      // contributing is 404 gift_not_found, never
+      // distinguishing "no such gift" from "hidden from
+      // you". Gated on the `gifts` flag. Post bucket
+      // (G14). Audit gift_contributed (ids only).
+      // Returns {contribution, created}.
+      const giftId = body.gift_id;
+      if (typeof giftId !== "string" || !UUID_RE.test(giftId)) return json({ error: "invalid_gift_id" }, 400);
+      const { data: giftRow } = await db.from("gifts").select("id,group_id,organiser_id,recipient_id,title,occasion,currency,target_cents,status,expense_id,created_at,opened_at,collected_at,given_at,settled_at,cancelled_at").eq("id", giftId).maybeSingle();
+      if (!giftRow) return json({ error: "gift_not_found" }, 404);
+      const gift = giftRow as GiftRow;
+      const groupId = gift.group_id;
+      const m = await requireMember(db, tok, groupId, false);
+      if (m instanceof Response) return m;
+      if (tok.kind === "api" && !(tok.scopes ?? []).includes("write")) return json({ error: "forbidden", detail: "this API token has read scope only" }, 403);
+      if (!(await featureEnabled(db, groupId, "gifts"))) return featureGate("gifts");
+      const isOwnerOrAdmin = m.role === "Owner" || m.role === "Admin";
+      if (!isGiftVisibleTo(gift, tok.user_id, isOwnerOrAdmin)) return json({ error: "gift_not_found" }, 404);
+      if (gift.recipient_id === tok.user_id) return json({ error: "gift_not_found" }, 404);
+      if (gift.status !== "open") return json({ error: "gift_not_open", detail: "contributions are only taken while a gift is open" }, 409);
+      const amount = parseMoney(body.amount);
+      if (amount === null) return json({ error: "invalid_gift_amount" }, 400);
+      const idea = body.idea === undefined || body.idea === null ? null : (typeof body.idea === "string" ? body.idea.trim() : "");
+      if (idea !== null && (idea.length < 1 || idea.length > 200)) return json({ error: "invalid_gift_idea" }, 400);
+      const postLimited = await checkRateLimit(db, `bp:post:u:${tok.user_id}:g:${groupId}`, RATE_LIMITS.post, "posts", { groupId, actorId: tok.user_id });
+      if (postLimited) return postLimited;
+      const amountCents = toCents(amount);
+      const now = new Date().toISOString();
+      const { data: existing } = await db.from("gift_contributions").select("id").eq("gift_id", giftId).eq("contributor_id", tok.user_id).is("deleted_at", null).maybeSingle();
+      let contribution: GiftContributionRow;
+      let created = true;
+      if (existing) {
+        const { data: upd, error: updErr } = await db.from("gift_contributions").update({ amount_cents: amountCents, idea, updated_at: now }).eq("id", (existing as { id: string }).id).select().single();
+        if (updErr || !upd) return json({ error: "gift_contribution_failed" }, 400);
+        contribution = upd as GiftContributionRow;
+        created = false;
+      } else {
+        const { data: ins, error: insErr } = await db.from("gift_contributions").insert({ gift_id: giftId, group_id: groupId, contributor_id: tok.user_id, amount_cents: amountCents, idea }).select().single();
+        if (insErr || !ins) return json({ error: "gift_contribution_failed" }, 400);
+        contribution = ins as GiftContributionRow;
+      }
+      const contributions = await allLiveGiftContributions(db, giftId);
+      const dup = giftIdeaDuplicateCount(contributions, contribution.id, contribution.idea);
+      await db.from("audit_log").insert({ group_id: groupId, actor_id: tok.user_id, action: "gift_contributed", target_id: giftId, details: { gift_id: giftId, contribution_id: contribution.id } });
+      const names = await fetchNames(db, [contribution.contributor_id]);
+      return json({ contribution: shapeGiftContribution(contribution, names.get(contribution.contributor_id) ?? null, dup), created }, created ? 201 : 200);
+    }
+    if (body.action === "remove-contribution") {
+      // Gifts and surprises (V3): the contributor, or
+      // Owner/Admin for any contribution, removes one
+      // live contribution — the gift must be open (409
+      // gift_not_open); a removed contribution, or one
+      // on a hidden gift, or one belonging to someone
+      // else, is 404 gift_contribution_not_found, never
+      // distinguishing. Gated on the `gifts` flag. Post
+      // bucket (G14). Audit gift_contribution_removed
+      // (ids only). Returns {removed: true}.
+      const contributionId = body.contribution_id;
+      if (typeof contributionId !== "string" || !UUID_RE.test(contributionId)) return json({ error: "invalid_gift_contribution_id" }, 400);
+      const { data: contribRow } = await db.from("gift_contributions").select("id,gift_id,group_id,contributor_id,amount_cents,idea,created_at,updated_at,deleted_at").eq("id", contributionId).is("deleted_at", null).maybeSingle();
+      if (!contribRow) return json({ error: "gift_contribution_not_found" }, 404);
+      const contribution = contribRow as GiftContributionRow;
+      const { data: giftRow } = await db.from("gifts").select("id,group_id,organiser_id,recipient_id,title,occasion,currency,target_cents,status,expense_id,created_at,opened_at,collected_at,given_at,settled_at,cancelled_at").eq("id", contribution.gift_id).maybeSingle();
+      if (!giftRow) return json({ error: "gift_contribution_not_found" }, 404);
+      const gift = giftRow as GiftRow;
+      const groupId = gift.group_id;
+      const m = await requireMember(db, tok, groupId, false);
+      if (m instanceof Response) return m;
+      if (tok.kind === "api" && !(tok.scopes ?? []).includes("write")) return json({ error: "forbidden", detail: "this API token has read scope only" }, 403);
+      if (!(await featureEnabled(db, groupId, "gifts"))) return featureGate("gifts");
+      const isOwnerOrAdmin = m.role === "Owner" || m.role === "Admin";
+      if (!isGiftVisibleTo(gift, tok.user_id, isOwnerOrAdmin)) return json({ error: "gift_contribution_not_found" }, 404);
+      if (gift.recipient_id === tok.user_id) return json({ error: "gift_contribution_not_found" }, 404);
+      if (contribution.contributor_id !== tok.user_id && !isOwnerOrAdmin) return json({ error: "gift_contribution_not_found" }, 404);
+      if (gift.status !== "open") return json({ error: "gift_not_open", detail: "contributions can only be removed while a gift is open" }, 409);
+      const postLimited = await checkRateLimit(db, `bp:post:u:${tok.user_id}:g:${groupId}`, RATE_LIMITS.post, "posts", { groupId, actorId: tok.user_id });
+      if (postLimited) return postLimited;
+      const now = new Date().toISOString();
+      const { error } = await db.from("gift_contributions").update({ deleted_at: now, updated_at: now }).eq("id", contributionId).is("deleted_at", null);
+      if (error) return json({ error: "gift_contribution_remove_failed" }, 400);
+      await db.from("audit_log").insert({ group_id: groupId, actor_id: tok.user_id, action: "gift_contribution_removed", target_id: contribution.gift_id, details: { gift_id: contribution.gift_id, contribution_id: contributionId } });
+      return json({ removed: true });
+    }
+    if (body.action === "list-gifts") {
+      // Gifts and surprises (V3): the group's gifts —
+      // my_gifts (gifts I organise) and gifts (every gift
+      // I may see) each with contributions, the running
+      // total and the contributor count. Hidden gifts are
+      // omitted entirely — no placeholder, no count, no
+      // "hidden gift" line. Any active member incl.
+      // Observer. NOT gated (the swaps/handovers/
+      // list-runs/list-trips/list-borrow/list-shared-things/
+      // list-group-orders precedent). Read-only, not
+      // rate-limited (G14). Returns {group_id, my_gifts,
+      // gifts}.
+      const groupId = body.group_id;
+      if (typeof groupId !== "string" || !UUID_RE.test(groupId)) return json({ error: "invalid_group_id" }, 400);
+      const m = await requireMember(db, tok, groupId, false);
+      if (m instanceof Response) return m;
+      const isOwnerOrAdmin = m.role === "Owner" || m.role === "Admin";
+      const all = await allGifts(db, groupId);
+      const visible = all.filter((g) => isGiftVisibleTo(g, tok.user_id, isOwnerOrAdmin));
+      const ids = visible.map((g) => g.id);
+      const contributions = await allGiftContributions(db, ids);
+      const byGift = new Map<string, GiftContributionRow[]>();
+      for (const c of contributions) {
+        const arr = byGift.get(c.gift_id) ?? [];
+        arr.push(c);
+        byGift.set(c.gift_id, arr);
+      }
+      const expenseIds = visible.filter((g) => g.expense_id !== null).map((g) => g.expense_id as string);
+      let expenseLive = new Set<string>();
+      if (expenseIds.length > 0) {
+        const { data: expRows } = await db.from("expenses").select("id").in("id", expenseIds).is("deleted_at", null);
+        expenseLive = new Set(((expRows ?? []) as { id: string }[]).map((e) => e.id));
+      }
+      const { data: members } = await db.from("group_members").select("user_id").eq("group_id", groupId).eq("status", "active");
+      const memberIds = ((members ?? []) as { user_id: string }[]).map((r) => r.user_id);
+      const nameIds = [...visible.map((g) => g.organiser_id), ...visible.map((g) => g.recipient_id), ...contributions.map((c) => c.contributor_id), ...memberIds];
+      const names = await fetchNames(db, nameIds);
+      const membersOut = memberIds.map((id) => ({ id, display_name: names.get(id) || id }));
+      const shaped = visible.map((g) => shapeGift(g, names.get(g.organiser_id) ?? null, names.get(g.recipient_id) ?? null, byGift.get(g.id) ?? [], names, g.expense_id !== null && expenseLive.has(g.expense_id)));
+      return json({ group_id: groupId, my_gifts: shaped.filter((g) => g.organiser_id === tok.user_id), gifts: shaped, members: membersOut });
+    }
+    if (body.action === "collect-gift") {
+      // Gifts and surprises (V3): the organiser, or
+      // Owner/Admin for any gift, marks an open gift
+      // collected — bought. A gift that is not open is
+      // 409 gift_not_collectable — a collected gift
+      // cannot be un-bought. A hidden gift is 404
+      // gift_not_found. Gated on the `gifts` flag.
+      // Post bucket (G14). Audit gift_collected (ids
+      // only). Returns {gift}.
+      const giftId = body.gift_id;
+      if (typeof giftId !== "string" || !UUID_RE.test(giftId)) return json({ error: "invalid_gift_id" }, 400);
+      const { data: giftRow } = await db.from("gifts").select("id,group_id,organiser_id,recipient_id,title,occasion,currency,target_cents,status,expense_id,created_at,opened_at,collected_at,given_at,settled_at,cancelled_at").eq("id", giftId).maybeSingle();
+      if (!giftRow) return json({ error: "gift_not_found" }, 404);
+      const gift = giftRow as GiftRow;
+      const groupId = gift.group_id;
+      const m = await requireMember(db, tok, groupId, true);
+      if (m instanceof Response) return m;
+      if (tok.kind === "api" && !(tok.scopes ?? []).includes("write")) return json({ error: "forbidden", detail: "this API token has read scope only" }, 403);
+      if (!(await featureEnabled(db, groupId, "gifts"))) return featureGate("gifts");
+      const isOwnerOrAdmin = m.role === "Owner" || m.role === "Admin";
+      if (!isGiftVisibleTo(gift, tok.user_id, isOwnerOrAdmin)) return json({ error: "gift_not_found" }, 404);
+      if (gift.organiser_id !== tok.user_id && !isOwnerOrAdmin) return json({ error: "forbidden", detail: "only the organiser or a group Owner/Admin can collect this gift" }, 403);
+      if (gift.status !== "open") return json({ error: "gift_not_collectable", detail: "only an open gift can be collected" }, 409);
+      const postLimited = await checkRateLimit(db, `bp:post:u:${tok.user_id}:g:${groupId}`, RATE_LIMITS.post, "posts", { groupId, actorId: tok.user_id });
+      if (postLimited) return postLimited;
+      const now = new Date().toISOString();
+      const { error } = await db.from("gifts").update({ status: "collected", collected_at: now }).eq("id", giftId).eq("status", "open");
+      if (error) return json({ error: "gift_collect_failed" }, 400);
+      const contributions = await allLiveGiftContributions(db, giftId);
+      const names = await fetchNames(db, [gift.organiser_id, gift.recipient_id, ...contributions.map((c) => c.contributor_id)]);
+      await db.from("audit_log").insert({ group_id: groupId, actor_id: tok.user_id, action: "gift_collected", target_id: giftId, details: { gift_id: giftId } });
+      return json({ gift: shapeGift({ ...gift, status: "collected", collected_at: now }, names.get(gift.organiser_id) ?? null, names.get(gift.recipient_id) ?? null, contributions, names, gift.expense_id !== null) });
+    }
+    if (body.action === "reveal-gift") {
+      // Gifts and surprises (V3): the organiser, or
+      // Owner/Admin for any gift, marks a collected gift
+      // given — revealed to the recipient. A gift that
+      // is not collected is 409 gift_not_revealable. The
+      // reveal IS the recipient seeing the gift and who
+      // contributed. A hidden gift is 404
+      // gift_not_found. Gated on the `gifts` flag. Post
+      // bucket (G14). Audit gift_revealed (ids only).
+      // Returns {gift}.
+      const giftId = body.gift_id;
+      if (typeof giftId !== "string" || !UUID_RE.test(giftId)) return json({ error: "invalid_gift_id" }, 400);
+      const { data: giftRow } = await db.from("gifts").select("id,group_id,organiser_id,recipient_id,title,occasion,currency,target_cents,status,expense_id,created_at,opened_at,collected_at,given_at,settled_at,cancelled_at").eq("id", giftId).maybeSingle();
+      if (!giftRow) return json({ error: "gift_not_found" }, 404);
+      const gift = giftRow as GiftRow;
+      const groupId = gift.group_id;
+      const m = await requireMember(db, tok, groupId, true);
+      if (m instanceof Response) return m;
+      if (tok.kind === "api" && !(tok.scopes ?? []).includes("write")) return json({ error: "forbidden", detail: "this API token has read scope only" }, 403);
+      if (!(await featureEnabled(db, groupId, "gifts"))) return featureGate("gifts");
+      const isOwnerOrAdmin = m.role === "Owner" || m.role === "Admin";
+      if (!isGiftVisibleTo(gift, tok.user_id, isOwnerOrAdmin)) return json({ error: "gift_not_found" }, 404);
+      if (gift.organiser_id !== tok.user_id && !isOwnerOrAdmin) return json({ error: "forbidden", detail: "only the organiser or a group Owner/Admin can reveal this gift" }, 403);
+      if (gift.status !== "collected") return json({ error: "gift_not_revealable", detail: "only a collected gift can be revealed" }, 409);
+      const postLimited = await checkRateLimit(db, `bp:post:u:${tok.user_id}:g:${groupId}`, RATE_LIMITS.post, "posts", { groupId, actorId: tok.user_id });
+      if (postLimited) return postLimited;
+      const now = new Date().toISOString();
+      const { error } = await db.from("gifts").update({ status: "given", given_at: now }).eq("id", giftId).eq("status", "collected");
+      if (error) return json({ error: "gift_reveal_failed" }, 400);
+      const contributions = await allLiveGiftContributions(db, giftId);
+      const names = await fetchNames(db, [gift.organiser_id, gift.recipient_id, ...contributions.map((c) => c.contributor_id)]);
+      await db.from("audit_log").insert({ group_id: groupId, actor_id: tok.user_id, action: "gift_revealed", target_id: giftId, details: { gift_id: giftId } });
+      return json({ gift: shapeGift({ ...gift, status: "given", given_at: now }, names.get(gift.organiser_id) ?? null, names.get(gift.recipient_id) ?? null, contributions, names, gift.expense_id !== null) });
+    }
+    if (body.action === "settle-gift") {
+      // Gifts and surprises (V3): the organiser, or
+      // Owner/Admin for any gift, settles a given gift by
+      // creating ONE expense through the expenses
+      // settle-up — payer = the organiser, amount = the
+      // total contributed, currency = the gift currency,
+      // split = by_item, one item per contributor {label,
+      // amount: their total, participants: [that
+      // contributor]} — the same validateSplit
+      // create-expense runs. The gift must be given (409
+      // gift_not_given); an already-settled gift is 409
+      // gift_already_settled. Settling ALSO needs the
+      // expenses flag ON — 403 feature_disabled naming
+      // expenses when it is off. Every contributor must
+      // still be an active member, else 409
+      // gift_settle_blocked — their share is settled
+      // outside the platform. The total must be above
+      // zero, else 409 gift_nothing_to_settle (an expense
+      // amount must be positive). The 200 live-expenses
+      // cap applies (400 expense_limit_reached). The
+      // gift's contributions are as pledged — the
+      // platform never adds GST or a service charge to a
+      // gift. Gated on the `gifts` flag. Post bucket
+      // (G14). Audit gift_settled + expense_created.
+      // Returns {gift, expense, totals}.
+      const giftId = body.gift_id;
+      if (typeof giftId !== "string" || !UUID_RE.test(giftId)) return json({ error: "invalid_gift_id" }, 400);
+      const { data: giftRow } = await db.from("gifts").select("id,group_id,organiser_id,recipient_id,title,occasion,currency,target_cents,status,expense_id,created_at,opened_at,collected_at,given_at,settled_at,cancelled_at").eq("id", giftId).maybeSingle();
+      if (!giftRow) return json({ error: "gift_not_found" }, 404);
+      const gift = giftRow as GiftRow;
+      const groupId = gift.group_id;
+      const m = await requireMember(db, tok, groupId, true);
+      if (m instanceof Response) return m;
+      if (tok.kind === "api" && !(tok.scopes ?? []).includes("write")) return json({ error: "forbidden", detail: "this API token has read scope only" }, 403);
+      if (!(await featureEnabled(db, groupId, "gifts"))) return featureGate("gifts");
+      const isOwnerOrAdmin = m.role === "Owner" || m.role === "Admin";
+      if (!isGiftVisibleTo(gift, tok.user_id, isOwnerOrAdmin)) return json({ error: "gift_not_found" }, 404);
+      if (gift.organiser_id !== tok.user_id && !isOwnerOrAdmin) return json({ error: "forbidden", detail: "only the organiser or a group Owner/Admin can settle this gift" }, 403);
+      if (gift.status === "settled") return json({ error: "gift_already_settled", detail: "this gift is already settled" }, 409);
+      if (gift.status !== "given") return json({ error: "gift_not_given", detail: "only a given gift can be settled" }, 409);
+      if (!(await featureEnabled(db, groupId, "expenses"))) return json({ error: "feature_disabled", detail: "expenses is off for this group — enable expenses to settle this gift" }, 403);
+      const contributions = await allLiveGiftContributions(db, giftId);
+      const totalCents = contributions.reduce((s, c) => s + c.amount_cents, 0);
+      if (totalCents <= 0) return json({ error: "gift_nothing_to_settle", detail: "the gift total is zero — there is nothing to settle" }, 409);
+      const contributorIds: string[] = [];
+      const totals = new Map<string, number>();
+      for (const c of contributions) {
+        if (!contributorIds.includes(c.contributor_id)) contributorIds.push(c.contributor_id);
+        totals.set(c.contributor_id, (totals.get(c.contributor_id) ?? 0) + c.amount_cents);
+      }
+      for (const uid of contributorIds) {
+        if (!(await isActiveMember(db, groupId, uid))) return json({ error: "gift_settle_blocked", detail: "a contributor has left the group — settle their share outside the platform" }, 409);
+      }
+      const names = await fetchNames(db, [gift.organiser_id, gift.recipient_id, ...contributorIds]);
+      const split: SplitDef = { type: "by_item", items: contributorIds.map((uid) => ({ label: `${names.get(uid) ?? "Someone"}'s gift contribution`, amount: (totals.get(uid) ?? 0) / 100, participants: [uid] })) };
+      const splitRes = await validateSplit(db, groupId, split, totalCents);
+      if ("error" in splitRes) return json({ error: "invalid_split", detail: "the gift split does not add up" }, 400);
+      const { data: existing } = await db.from("expenses").select("id").eq("group_id", groupId).is("deleted_at", null);
+      if ((((existing ?? []) as { id: string }[]).length) >= 200) return json({ error: "expense_limit_reached", detail: "a group can have at most 200 live expenses" }, 400);
+      const postLimited = await checkRateLimit(db, `bp:post:u:${tok.user_id}:g:${groupId}`, RATE_LIMITS.post, "posts", { groupId, actorId: tok.user_id });
+      if (postLimited) return postLimited;
+      const title = `Gift: ${gift.title}`;
+      const { data: expData, error: expError } = await db.from("expenses").insert({ group_id: groupId, created_by: tok.user_id, title, note: null, payer_id: gift.organiser_id, amount: totalCents / 100, currency: gift.currency, split: splitRes.split, pre_tax_subtotal: null, service_charge_rate: null, service_charge_amount: null, gst_rate: null, gst_amount: null }).select().single();
+      if (expError || !expData) return json({ error: "gift_settle_failed" }, 400);
+      const expense = expData as ExpenseRow;
+      const now = new Date().toISOString();
+      const { error } = await db.from("gifts").update({ status: "settled", settled_at: now, expense_id: expense.id }).eq("id", giftId).eq("status", "given");
+      if (error) return json({ error: "gift_settle_failed" }, 400);
+      await db.from("audit_log").insert({ group_id: groupId, actor_id: tok.user_id, action: "gift_settled", target_id: giftId, details: { gift_id: giftId, expense_id: expense.id } });
+      await db.from("audit_log").insert({ group_id: groupId, actor_id: tok.user_id, action: "expense_created", target_id: expense.id, details: { title, amount: totalCents / 100, currency: gift.currency } });
+      const allNames = await fetchNames(db, [tok.user_id, gift.organiser_id, gift.recipient_id, ...splitUserIds(splitRes.split)]);
+      const totalsOut = contributorIds.map((uid) => ({ user_id: uid, user_name: names.get(uid) ?? null, total: (totals.get(uid) ?? 0) / 100 }));
+      return json({ gift: shapeGift({ ...gift, status: "settled", settled_at: now, expense_id: expense.id }, names.get(gift.organiser_id) ?? null, names.get(gift.recipient_id) ?? null, contributions, names, true), expense: shapeExpense(expense, allNames), totals: totalsOut, gift_total: totalCents / 100 });
+    }
+    if (body.action === "cancel-gift") {
+      // Gifts and surprises (V3): the organiser, or
+      // Owner/Admin for any gift, cancels a draft or open
+      // gift — a collected, given or settled gift cannot
+      // be cancelled (409 gift_not_cancellable) — a
+      // collected gift cannot be un-bought, a given gift
+      // cannot be un-given. The contributions stay on
+      // the cancelled gift as history. A hidden gift is
+      // 404 gift_not_found. Gated on the `gifts` flag.
+      // Post bucket (G14). Audit gift_cancelled (ids
+      // only). Returns {gift}.
+      const giftId = body.gift_id;
+      if (typeof giftId !== "string" || !UUID_RE.test(giftId)) return json({ error: "invalid_gift_id" }, 400);
+      const { data: giftRow } = await db.from("gifts").select("id,group_id,organiser_id,recipient_id,title,occasion,currency,target_cents,status,expense_id,created_at,opened_at,collected_at,given_at,settled_at,cancelled_at").eq("id", giftId).maybeSingle();
+      if (!giftRow) return json({ error: "gift_not_found" }, 404);
+      const gift = giftRow as GiftRow;
+      const groupId = gift.group_id;
+      const m = await requireMember(db, tok, groupId, true);
+      if (m instanceof Response) return m;
+      if (tok.kind === "api" && !(tok.scopes ?? []).includes("write")) return json({ error: "forbidden", detail: "this API token has read scope only" }, 403);
+      if (!(await featureEnabled(db, groupId, "gifts"))) return featureGate("gifts");
+      const isOwnerOrAdmin = m.role === "Owner" || m.role === "Admin";
+      if (!isGiftVisibleTo(gift, tok.user_id, isOwnerOrAdmin)) return json({ error: "gift_not_found" }, 404);
+      if (gift.organiser_id !== tok.user_id && !isOwnerOrAdmin) return json({ error: "forbidden", detail: "only the organiser or a group Owner/Admin can cancel this gift" }, 403);
+      if (gift.status !== "draft" && gift.status !== "open") return json({ error: "gift_not_cancellable", detail: "only a draft or open gift can be cancelled" }, 409);
+      const postLimited = await checkRateLimit(db, `bp:post:u:${tok.user_id}:g:${groupId}`, RATE_LIMITS.post, "posts", { groupId, actorId: tok.user_id });
+      if (postLimited) return postLimited;
+      const now = new Date().toISOString();
+      const { error } = await db.from("gifts").update({ status: "cancelled", cancelled_at: now }).eq("id", giftId).in("status", ["draft", "open"]);
+      if (error) return json({ error: "gift_cancel_failed" }, 400);
+      const contributions = await allLiveGiftContributions(db, giftId);
+      const names = await fetchNames(db, [gift.organiser_id, gift.recipient_id, ...contributions.map((c) => c.contributor_id)]);
+      await db.from("audit_log").insert({ group_id: groupId, actor_id: tok.user_id, action: "gift_cancelled", target_id: giftId, details: { gift_id: giftId } });
+      return json({ gift: shapeGift({ ...gift, status: "cancelled", cancelled_at: now }, names.get(gift.organiser_id) ?? null, names.get(gift.recipient_id) ?? null, contributions, names, gift.expense_id !== null) });
+    }
+
+    if (body.action === "propose-introduction") {
+      // Mutual introductions (V3): any active writer
+      // proposes introducing two OTHER active members
+      // to each other — person_a and person_b must both
+      // be active members, different from each other
+      // and from the proposer (400
+      // invalid_introduction_person); the note is
+      // optional, 1-200 chars (400
+      // invalid_introduction_note). One pending
+      // introduction per unordered pair per group (409
+      // introduction_exists); at most 5 pending
+      // introductions per proposer per group (400
+      // introduction_limit_reached). The proposer is
+      // neither side. Gated on the `introductions`
+      // flag. Post bucket (G14). Audit
+      // introduction_proposed (ids only — never the
+      // note text). Returns {introduction} (201).
+      const groupId = body.group_id;
+      if (typeof groupId !== "string" || !UUID_RE.test(groupId)) return json({ error: "invalid_group_id" }, 400);
+      const m = await requireMember(db, tok, groupId, true);
+      if (m instanceof Response) return m;
+      if (tok.kind === "api" && !(tok.scopes ?? []).includes("write")) return json({ error: "forbidden", detail: "this API token has read scope only" }, 403);
+      if (!(await featureEnabled(db, groupId, "introductions"))) return featureGate("introductions");
+      const personAId = body.person_a_id;
+      const personBId = body.person_b_id;
+      if (typeof personAId !== "string" || !UUID_RE.test(personAId) || typeof personBId !== "string" || !UUID_RE.test(personBId)) return json({ error: "invalid_introduction_person" }, 400);
+      if (personAId === personBId || personAId === tok.user_id || personBId === tok.user_id) return json({ error: "invalid_introduction_person", detail: "the two people must be other active members, different from each other and from the proposer" }, 400);
+      if (!(await isActiveMember(db, groupId, personAId)) || !(await isActiveMember(db, groupId, personBId))) return json({ error: "invalid_introduction_person", detail: "both people must be active members of the group" }, 400);
+      const note = body.note === undefined || body.note === null ? null : (typeof body.note === "string" ? body.note.trim() : "");
+      if (note !== null && (note.length < 1 || note.length > 200)) return json({ error: "invalid_introduction_note" }, 400);
+      const { data: pendingRows } = await db.from("introductions").select("id,person_a_id,person_b_id,proposer_id").eq("group_id", groupId).eq("status", "pending");
+      const pending = ((pendingRows ?? []) as { id: string; person_a_id: string; person_b_id: string; proposer_id: string }[]);
+      if (pending.some((i) => (i.person_a_id === personAId && i.person_b_id === personBId) || (i.person_a_id === personBId && i.person_b_id === personAId))) return json({ error: "introduction_exists", detail: "there is already a pending introduction between these two people" }, 409);
+      if (pending.filter((i) => i.proposer_id === tok.user_id).length >= INTRODUCTION_MAX_PENDING_PER_PROPOSER) return json({ error: "introduction_limit_reached", detail: "a proposer can have at most 5 pending introductions per group" }, 400);
+      const postLimited = await checkRateLimit(db, `bp:post:u:${tok.user_id}:g:${groupId}`, RATE_LIMITS.post, "posts", { groupId, actorId: tok.user_id });
+      if (postLimited) return postLimited;
+      const { data: introData, error: introError } = await db.from("introductions").insert({ group_id: groupId, proposer_id: tok.user_id, person_a_id: personAId, person_b_id: personBId, note, status: "pending" }).select().single();
+      if (introError || !introData) return json({ error: "introduction_propose_failed" }, 400);
+      const intro = introData as IntroductionRow;
+      await db.from("audit_log").insert({ group_id: groupId, actor_id: tok.user_id, action: "introduction_proposed", target_id: intro.id, details: { introduction_id: intro.id } });
+      const names = await fetchNames(db, [tok.user_id, personAId, personBId]);
+      return json({ introduction: shapeIntroduction(intro, names.get(tok.user_id) ?? null, names.get(personAId) ?? null, names.get(personBId) ?? null) }, 201);
+    }
+    if (body.action === "accept-introduction") {
+      // Mutual introductions (V3): the side being asked
+      // accepts — person_a accepts first, then person_b;
+      // when the second side accepts the status becomes
+      // introduced — that IS the introduction, both
+      // sides see each other's name. A side that already
+      // accepted is 409 introduction_already_accepted;
+      // an introduction that is no longer pending is
+      // 409 introduction_closed. A hidden introduction
+      // is 404 introduction_not_found, never
+      // distinguishing "no such introduction" from
+      // "hidden from you" — so person_b cannot accept
+      // before person_a has accepted (person_b cannot
+      // even see it). The two-step write (record the
+      // consent, then introduce when both consents are
+      // in) keeps a concurrent double-accept correct.
+      // Gated on the `introductions` flag. Post bucket
+      // (G14). Audit introduction_accepted (ids only).
+      // Returns {introduction}.
+      const introId = body.introduction_id;
+      if (typeof introId !== "string" || !UUID_RE.test(introId)) return json({ error: "invalid_introduction_id" }, 400);
+      const { data: introRow } = await db.from("introductions").select("id,group_id,proposer_id,person_a_id,person_b_id,note,status,accepted_a_at,accepted_b_at,introduced_at,declined_at,cancelled_at,created_at").eq("id", introId).maybeSingle();
+      if (!introRow) return json({ error: "introduction_not_found" }, 404);
+      const intro = introRow as IntroductionRow;
+      const groupId = intro.group_id;
+      const m = await requireMember(db, tok, groupId, false);
+      if (m instanceof Response) return m;
+      if (tok.kind === "api" && !(tok.scopes ?? []).includes("write")) return json({ error: "forbidden", detail: "this API token has read scope only" }, 403);
+      if (!(await featureEnabled(db, groupId, "introductions"))) return featureGate("introductions");
+      const isOwnerOrAdmin = m.role === "Owner" || m.role === "Admin";
+      if (!isIntroductionVisibleTo(intro, tok.user_id, isOwnerOrAdmin)) return json({ error: "introduction_not_found" }, 404);
+      const isA = intro.person_a_id === tok.user_id;
+      const isB = intro.person_b_id === tok.user_id;
+      if (!isA && !isB) return json({ error: "forbidden", detail: "only the two people being introduced can accept" }, 403);
+      if (intro.status !== "pending") return json({ error: "introduction_closed", detail: "this introduction is no longer pending" }, 409);
+      if (isA && intro.accepted_a_at !== null) return json({ error: "introduction_already_accepted", detail: "you have already accepted this introduction" }, 409);
+      if (isB && intro.accepted_b_at !== null) return json({ error: "introduction_already_accepted", detail: "you have already accepted this introduction" }, 409);
+      const postLimited = await checkRateLimit(db, `bp:post:u:${tok.user_id}:g:${groupId}`, RATE_LIMITS.post, "posts", { groupId, actorId: tok.user_id });
+      if (postLimited) return postLimited;
+      const now = new Date().toISOString();
+      const { error } = await db.from("introductions").update(isA ? { accepted_a_at: now } : { accepted_b_at: now }).eq("id", introId).eq("status", "pending");
+      if (error) return json({ error: "introduction_accept_failed" }, 400);
+      const { data: refetched } = await db.from("introductions").select("id,group_id,proposer_id,person_a_id,person_b_id,note,status,accepted_a_at,accepted_b_at,introduced_at,declined_at,cancelled_at,created_at").eq("id", introId).maybeSingle();
+      let final = refetched as IntroductionRow | null;
+      if (final && final.status === "pending" && final.accepted_a_at !== null && final.accepted_b_at !== null) {
+        const { error: introErr } = await db.from("introductions").update({ status: "introduced", introduced_at: now }).eq("id", introId).eq("status", "pending");
+        if (!introErr) final = { ...final, status: "introduced", introduced_at: now };
+      }
+      if (!final) return json({ error: "introduction_accept_failed" }, 400);
+      const names = await fetchNames(db, [final.proposer_id, final.person_a_id, final.person_b_id]);
+      await db.from("audit_log").insert({ group_id: groupId, actor_id: tok.user_id, action: "introduction_accepted", target_id: introId, details: { introduction_id: introId } });
+      return json({ introduction: shapeIntroduction(final, names.get(final.proposer_id) ?? null, names.get(final.person_a_id) ?? null, names.get(final.person_b_id) ?? null) });
+    }
+    if (body.action === "decline-introduction") {
+      // Mutual introductions (V3): the side being asked
+      // declines — the introduction ends quietly. The
+      // platform never announces it: if person_a
+      // declines, person_b never saw the proposal at
+      // all; if person_b declines, person_a sees only
+      // that it "didn't go ahead" (status declined, no
+      // decliner named, no reason). An introduction
+      // that is no longer pending is 409
+      // introduction_closed. A hidden introduction is
+      // 404 introduction_not_found. Gated on the
+      // `introductions` flag. Post bucket (G14). Audit
+      // introduction_declined (ids only). Returns
+      // {introduction}.
+      const introId = body.introduction_id;
+      if (typeof introId !== "string" || !UUID_RE.test(introId)) return json({ error: "invalid_introduction_id" }, 400);
+      const { data: introRow } = await db.from("introductions").select("id,group_id,proposer_id,person_a_id,person_b_id,note,status,accepted_a_at,accepted_b_at,introduced_at,declined_at,cancelled_at,created_at").eq("id", introId).maybeSingle();
+      if (!introRow) return json({ error: "introduction_not_found" }, 404);
+      const intro = introRow as IntroductionRow;
+      const groupId = intro.group_id;
+      const m = await requireMember(db, tok, groupId, false);
+      if (m instanceof Response) return m;
+      if (tok.kind === "api" && !(tok.scopes ?? []).includes("write")) return json({ error: "forbidden", detail: "this API token has read scope only" }, 403);
+      if (!(await featureEnabled(db, groupId, "introductions"))) return featureGate("introductions");
+      const isOwnerOrAdmin = m.role === "Owner" || m.role === "Admin";
+      if (!isIntroductionVisibleTo(intro, tok.user_id, isOwnerOrAdmin)) return json({ error: "introduction_not_found" }, 404);
+      const isA = intro.person_a_id === tok.user_id;
+      const isB = intro.person_b_id === tok.user_id;
+      if (!isA && !isB) return json({ error: "forbidden", detail: "only the two people being introduced can decline" }, 403);
+      if (intro.status !== "pending") return json({ error: "introduction_closed", detail: "this introduction is no longer pending" }, 409);
+      const postLimited = await checkRateLimit(db, `bp:post:u:${tok.user_id}:g:${groupId}`, RATE_LIMITS.post, "posts", { groupId, actorId: tok.user_id });
+      if (postLimited) return postLimited;
+      const now = new Date().toISOString();
+      const { error } = await db.from("introductions").update({ status: "declined", declined_at: now }).eq("id", introId).eq("status", "pending");
+      if (error) return json({ error: "introduction_decline_failed" }, 400);
+      const names = await fetchNames(db, [intro.proposer_id, intro.person_a_id, intro.person_b_id]);
+      await db.from("audit_log").insert({ group_id: groupId, actor_id: tok.user_id, action: "introduction_declined", target_id: introId, details: { introduction_id: introId } });
+      return json({ introduction: shapeIntroduction({ ...intro, status: "declined", declined_at: now }, names.get(intro.proposer_id) ?? null, names.get(intro.person_a_id) ?? null, names.get(intro.person_b_id) ?? null) });
+    }
+    if (body.action === "cancel-introduction") {
+      // Mutual introductions (V3): the proposer, or
+      // Owner/Admin for any introduction, cancels a
+      // pending introduction — a terminal introduction
+      // cannot be cancelled (409
+      // introduction_not_cancellable). The sides who
+      // had seen it see only cancelled, no reason. A
+      // hidden introduction is 404
+      // introduction_not_found. Gated on the
+      // `introductions` flag. Post bucket (G14). Audit
+      // introduction_cancelled (ids only). Returns
+      // {introduction}.
+      const introId = body.introduction_id;
+      if (typeof introId !== "string" || !UUID_RE.test(introId)) return json({ error: "invalid_introduction_id" }, 400);
+      const { data: introRow } = await db.from("introductions").select("id,group_id,proposer_id,person_a_id,person_b_id,note,status,accepted_a_at,accepted_b_at,introduced_at,declined_at,cancelled_at,created_at").eq("id", introId).maybeSingle();
+      if (!introRow) return json({ error: "introduction_not_found" }, 404);
+      const intro = introRow as IntroductionRow;
+      const groupId = intro.group_id;
+      const m = await requireMember(db, tok, groupId, true);
+      if (m instanceof Response) return m;
+      if (tok.kind === "api" && !(tok.scopes ?? []).includes("write")) return json({ error: "forbidden", detail: "this API token has read scope only" }, 403);
+      if (!(await featureEnabled(db, groupId, "introductions"))) return featureGate("introductions");
+      const isOwnerOrAdmin = m.role === "Owner" || m.role === "Admin";
+      if (!isIntroductionVisibleTo(intro, tok.user_id, isOwnerOrAdmin)) return json({ error: "introduction_not_found" }, 404);
+      if (intro.proposer_id !== tok.user_id && !isOwnerOrAdmin) return json({ error: "forbidden", detail: "only the proposer or a group Owner/Admin can cancel this introduction" }, 403);
+      if (intro.status !== "pending") return json({ error: "introduction_not_cancellable", detail: "only a pending introduction can be cancelled" }, 409);
+      const postLimited = await checkRateLimit(db, `bp:post:u:${tok.user_id}:g:${groupId}`, RATE_LIMITS.post, "posts", { groupId, actorId: tok.user_id });
+      if (postLimited) return postLimited;
+      const now = new Date().toISOString();
+      const { error } = await db.from("introductions").update({ status: "cancelled", cancelled_at: now }).eq("id", introId).eq("status", "pending");
+      if (error) return json({ error: "introduction_cancel_failed" }, 400);
+      const names = await fetchNames(db, [intro.proposer_id, intro.person_a_id, intro.person_b_id]);
+      await db.from("audit_log").insert({ group_id: groupId, actor_id: tok.user_id, action: "introduction_cancelled", target_id: introId, details: { introduction_id: introId } });
+      return json({ introduction: shapeIntroduction({ ...intro, status: "cancelled", cancelled_at: now }, names.get(intro.proposer_id) ?? null, names.get(intro.person_a_id) ?? null, names.get(intro.person_b_id) ?? null) });
+    }
+    if (body.action === "list-introductions") {
+      // Mutual introductions (V3): the group's
+      // introductions — my_introductions (introductions
+      // I proposed) and introductions (every
+      // introduction I may see) each with the two
+      // people's names, the proposer, the note, the
+      // status and the two accepted flags — plus
+      // members (the active members, for the two
+      // person pickers). Hidden introductions are
+      // omitted entirely — no placeholder, no count,
+      // no "hidden introduction" line. Any active
+      // member incl. Observer. NOT gated (the
+      // swaps/handovers/list-runs/list-trips/list-borrow/
+      // list-shared-things/list-group-orders/list-gifts
+      // precedent). Read-only, not rate-limited (G14).
+      // Returns {group_id, my_introductions,
+      // introductions, members}.
+      const groupId = body.group_id;
+      if (typeof groupId !== "string" || !UUID_RE.test(groupId)) return json({ error: "invalid_group_id" }, 400);
+      const m = await requireMember(db, tok, groupId, false);
+      if (m instanceof Response) return m;
+      const isOwnerOrAdmin = m.role === "Owner" || m.role === "Admin";
+      const all = await allIntroductions(db, groupId);
+      const visible = all.filter((i) => isIntroductionVisibleTo(i, tok.user_id, isOwnerOrAdmin));
+      const { data: members } = await db.from("group_members").select("user_id").eq("group_id", groupId).eq("status", "active");
+      const memberIds = ((members ?? []) as { user_id: string }[]).map((r) => r.user_id);
+      const nameIds = [...visible.map((i) => i.proposer_id), ...visible.map((i) => i.person_a_id), ...visible.map((i) => i.person_b_id), ...memberIds];
+      const names = await fetchNames(db, nameIds);
+      const membersOut = memberIds.map((id) => ({ id, display_name: names.get(id) || id }));
+      const shaped = visible.map((i) => shapeIntroduction(i, names.get(i.proposer_id) ?? null, names.get(i.person_a_id) ?? null, names.get(i.person_b_id) ?? null));
+      return json({ group_id: groupId, my_introductions: shaped.filter((i) => i.proposer_id === tok.user_id), introductions: shaped, members: membersOut });
     }
     return json({ error: "unknown_action" }, 400);
   } catch (e) {

@@ -231,6 +231,13 @@
         <button id="btn-composer-linked-swaps" type="button">Swap duties</button>
         <button id="btn-composer-handovers" type="button">Handovers</button>
         <button id="btn-composer-help-matching" type="button">Help matching</button>
+        <button id="btn-composer-shared-errands" type="button">Shared errands</button>
+        <button id="btn-composer-carpooling" type="button">Carpooling</button>
+        <button id="btn-composer-borrowing" type="button">Borrowing</button>
+        <button id="btn-composer-shared-things" type="button">Shared things</button>
+        <button id="btn-composer-group-orders" type="button">Group orders</button>
+        <button id="btn-composer-gifts" type="button">Gifts and surprises</button>
+        <button id="btn-composer-introductions" type="button">Introductions</button>
         <button id="btn-composer-memories" type="button">Album</button>
         <button id="btn-composer-webhooks" type="button">Webhook / API</button>
         <button id="btn-composer-availability" type="button">Availability</button>
@@ -555,6 +562,143 @@
     <h4>Requests I can help with</h4>
     <ul id="list-help-matching"><li>Loading…</li></ul>
     <p id="help-list-status"></p>
+    </div></div>
+    <div class="tool" id="tool-shared-errands"><div class="tool-inner">
+    <h3>Shared errands</h3>
+    <p><small>One trip can cover several people’s errands. Add what you need and where you buy it, with the most the runner may spend and what is acceptable instead. Matching is only on the store name you type — the app has no location data, so “FairPrice” never matches “FairPrice Clementi”. No names are shown until the errand’s owner accepts a run — that is the arrangement, and you sort out contact between yourselves.</small></p>
+    <form id="form-add-errand">
+      <label>What you need <input id="errand-item" type="text" maxlength="200" placeholder="e.g. oat milk 1L"></label>
+      <label>Store <input id="errand-store" type="text" maxlength="100" placeholder="e.g. FairPrice Clementi"></label>
+      <label>Spending limit ($) <input id="errand-limit" type="text" inputmode="decimal" placeholder="e.g. 12.50"></label>
+      <label>Acceptable substitutes (optional) <input id="errand-substitutes" type="text" maxlength="200" placeholder="e.g. any brand, low-fat OK"></label>
+      <p><small>Use the same store words other members use — the match is on the exact store name, not how near it is.</small></p>
+      <button id="errand-submit" type="submit" class="btn-primary">Add errand</button>
+    </form>
+    <p id="errand-status"></p>
+    <h4>My errands</h4>
+    <ul id="list-errands"><li>Loading…</li></ul>
+    <h4>Errands at the same store</h4>
+    <ul id="list-errands-matching"><li>Loading…</li></ul>
+    <h4>My runs</h4>
+    <ul id="list-errand-runs"><li>Loading…</li></ul>
+    <h4>Runs covering my errands</h4>
+    <ul id="list-errand-runs-covering"><li>Loading…</li></ul>
+    <h4>Fulfilled errands</h4>
+    <ul id="list-errands-fulfilled"><li>Loading…</li></ul>
+    <p id="errand-list-status"></p>
+    </div></div>
+    <div class="tool" id="tool-carpooling"><div class="tool-inner">
+    <h3>Carpooling</h3>
+    <p><small>One shared trip instead of several separate ones. Offer a trip — where you are going, how many seats, when you leave, where you can pick up, and how far you will detour — or ask for a seat on someone else’s trip. Matching is only on the destination words you type and the departure time — the app has no location data, so “Changi Airport” never matches “Changi Airport T1”. A seat is agreed only when the passenger asks and the driver accepts.</small></p>
+    <form id="form-offer-trip">
+      <label>Destination <input id="trip-destination" type="text" maxlength="100" placeholder="e.g. Changi Airport"></label>
+      <label>Seats offered <input id="trip-seats" type="number" min="1" max="8" step="1" placeholder="e.g. 3"></label>
+      <label>Departure <input id="trip-departure" type="datetime-local"></label>
+      <label>Arrival (optional) <input id="trip-arrival" type="datetime-local"></label>
+      <label>Pickup points <input id="trip-pickup-points" type="text" maxlength="500" placeholder="e.g. Clementi MRT, Jurong East MRT"></label>
+      <label>Detour (optional) <input id="trip-detour" type="text" maxlength="200" placeholder="e.g. up to 15 min via AYE"></label>
+      <p><small>Use the same destination words other members use — the match is on the exact destination, not how near it is. Your trip is checked against your own free/busy answers and your own travel limit.</small></p>
+      <button id="trip-submit" type="submit" class="btn-primary">Offer trip</button>
+    </form>
+    <p id="trip-status"></p>
+    <h4>My trips</h4>
+    <ul id="list-my-trips"><li>Loading…</li></ul>
+    <h4>Trips matching mine</h4>
+    <ul id="list-matching-trips"><li>Loading…</li></ul>
+    <h4>Other trips</h4>
+    <ul id="list-trips"><li>Loading…</li></ul>
+    <p id="trip-list-status"></p>
+    </div></div>
+    <div class="tool" id="tool-borrowing"><div class="tool-inner">
+    <h3>Borrowing and lending</h3>
+    <p><small>Lending that works because the return is agreed up front. Offer an item you are willing to lend, or ask to borrow something someone else offered. Matching is only on the exact item words you type — the app has no item catalogue, so “Drill” never matches “Drill bits”. A loan is agreed only when the borrower asks and the owner accepts, with collection and return dates.</small></p>
+    <form id="form-add-borrow-item">
+      <label>Item <input id="borrow-item" type="text" maxlength="100" placeholder="e.g. Drill"></label>
+      <label>Condition (optional) <input id="borrow-condition" type="text" maxlength="500" placeholder="e.g. Good condition, battery holds a charge"></label>
+      <p><small>Use the same item words other members use — the match is on the exact item, not what it is for. You can offer up to 20 items.</small></p>
+      <button id="borrow-item-submit" type="submit" class="btn-primary">Offer item</button>
+    </form>
+    <p id="borrow-item-status"></p>
+    <h4>My items</h4>
+    <ul id="list-my-borrow-items"><li>Loading…</li></ul>
+    <h4>Items I can borrow</h4>
+    <ul id="list-borrow-available"><li>Loading…</li></ul>
+    <h4>My requests</h4>
+    <ul id="list-my-borrow-requests"><li>Loading…</li></ul>
+    <p id="borrow-list-status"></p>
+    </div></div>
+    <div class="tool" id="tool-shared-things"><div class="tool-inner">
+    <h3>Shared things, booked fairly</h3>
+    <p><small>A shared car, room, or piece of equipment, booked by the hour. A booking is confirmed the moment you make it — first come, first served — so check the calendar below before you book. The whole calendar is visible to the group: everyone can see who has the thing and when, because that is what makes the booking fair. The name is the thing’s identity — “Family car” never matches “Family car 2”, so use the same name everyone else uses.</small></p>
+    <form id="form-add-shared-thing">
+      <label>Thing <input id="shared-thing-name" type="text" maxlength="100" placeholder="e.g. Family car"></label>
+      <label>Notes (optional) <input id="shared-thing-notes" type="text" maxlength="500" placeholder="e.g. Keys on the hook by the door"></label>
+      <p><small>One thing per name in this group — if someone already registered the Family car, book that one instead of registering it again. You can register up to 20 things.</small></p>
+      <button id="shared-thing-submit" type="submit" class="btn-primary">Register thing</button>
+    </form>
+    <p id="shared-thing-status"></p>
+    <h4>My things</h4>
+    <ul id="list-my-shared-things"><li>Loading…</li></ul>
+    <h4>Things I can book</h4>
+    <ul id="list-shared-things-available"><li>Loading…</li></ul>
+    <h4>My bookings</h4>
+    <ul id="list-my-shared-thing-bookings"><li>Loading…</li></ul>
+    <h4>The group calendar</h4>
+    <ul id="list-shared-thing-calendar"><li>Loading…</li></ul>
+    <p id="shared-thing-list-status"></p>
+    </div></div>
+    <div class="tool" id="tool-group-orders"><div class="tool-inner">
+    <h3>Group orders</h3>
+    <p><small>One person collects the order for the group — a takeaway or a bulk buy. Everyone lists what they want; the collector closes the order, buys it, and the costs settle through expenses. The whole order is visible to the group: everyone needs to see it to add to it, and the collector needs to see every line to approve and buy it. The platform never buys anything and never charges anyone — the collector buys it, the platform only records what each person owes.</small></p>
+    <form id="form-create-group-order">
+      <label>Order <input id="group-order-title" type="text" maxlength="200" placeholder="e.g. Friday takeaway"></label>
+      <label>Kind <select id="group-order-kind"><option value="takeaway">Takeaway</option><option value="bulk">Bulk buy</option></select></label>
+      <label>Delivery fee (optional) <input id="group-order-fee" type="number" min="0" step="0.01" placeholder="0.00"></label>
+      <label>Note (optional) <input id="group-order-note" type="text" maxlength="500" placeholder="e.g. Order by 6pm"></label>
+      <p><small>You become the collector — you close the order, buy it, and settle the costs through expenses. At most 5 open orders per collector. The delivery fee is split evenly among everyone who ordered.</small></p>
+      <button id="group-order-submit" type="submit" class="btn-primary">Open order</button>
+    </form>
+    <p id="group-order-status"></p>
+    <h4>Orders I collect</h4>
+    <ul id="list-my-group-orders"><li>Loading…</li></ul>
+    <h4>All orders</h4>
+    <ul id="list-group-orders"><li>Loading…</li></ul>
+    <p id="group-order-list-status"></p>
+    </div></div>
+    <div class="tool" id="tool-gifts"><div class="tool-inner">
+    <h3>Gifts and surprises</h3>
+    <p><small>Organise a gift or surprise for someone in the group without them finding out. The person it is for never sees the gift — not the plan, the contributors, or the cost — until you reveal it. After the reveal they see the gift and who contributed. Costs settle through expenses: one expense, payer is the organiser. The platform never adds GST or a service charge to a gift.</small></p>
+    <form id="form-create-gift">
+      <label>For <select id="gift-recipient"></select></label>
+      <label>Gift <input id="gift-title" type="text" maxlength="200" placeholder="e.g. Birthday surprise"></label>
+      <label>Occasion (optional) <input id="gift-occasion" type="text" maxlength="100" placeholder="e.g. birthday"></label>
+      <label>Target (optional) <input id="gift-target" type="number" min="0.01" step="0.01" placeholder="0.00"></label>
+      <p><small>You become the organiser — you open the gift, mark it collected, reveal it, and settle the costs through expenses. At most 5 live gifts per organiser. A target is a goal if the group wants one; contributions are as pledged.</small></p>
+      <button id="gift-submit" type="submit" class="btn-primary">Start gift</button>
+    </form>
+    <p id="gift-status"></p>
+    <h4>Gifts I organise</h4>
+    <ul id="list-my-gifts"><li>Loading…</li></ul>
+    <h4>All gifts</h4>
+    <ul id="list-gifts"><li>Loading…</li></ul>
+    <p id="gift-list-status"></p>
+    </div></div>
+    <div class="tool" id="tool-introductions"><div class="tool-inner">
+    <h3>Mutual introductions</h3>
+    <p><small>Introduce two members of the group to each other — but only after both of them agree. The first person is asked first: if they say no, the second person never learns anything. If they say yes, the second person is asked. Only when both say yes do they see each other’s name — that is the introduction, and you contact each other outside the platform. A no ends it quietly, with no reason given.</small></p>
+    <form id="form-propose-introduction">
+      <label>First person <select id="intro-person-a"></select></label>
+      <label>Second person <select id="intro-person-b"></select></label>
+      <label>Why introduce them? (optional) <input id="intro-note" type="text" placeholder="e.g. you both like hiking"></label>
+      <p><small>You propose the introduction — you are neither side. At most 5 pending introductions per proposer. One pending introduction per pair.</small></p>
+      <button id="intro-submit" type="submit" class="btn-primary">Propose introduction</button>
+    </form>
+    <p id="introduction-status"></p>
+    <h4>Introductions I proposed</h4>
+    <ul id="list-my-introductions"><li>Loading…</li></ul>
+    <h4>Introductions I can see</h4>
+    <ul id="list-introductions"><li>Loading…</li></ul>
+    <p id="introduction-list-status"></p>
     </div></div>
     <div class="tool" id="tool-memories"><div class="tool-inner">
     <h3>Memories</h3>
