@@ -379,7 +379,11 @@ function clearProposalPanels() {
   // permissions (and check line) as if they belonged to the new one.
   planPermissionsForProposal = null;
   setText("proposal-slot-status", "");
-  setText("proposal-conflict-status", "");
+  setConflictStatus("");
+  // Focus pass (G7): the household verdict belongs to the old
+  // proposal — clear it with the panels.
+  householdVerdictForProposal = null;
+  setText("proposal-household-verdict", "");
   setText("proposal-status", "");
   // G3 fix round 2: the panels are cleared, so the slot summary must
   // load again for the new proposal when its screen opens.
@@ -499,6 +503,16 @@ document.querySelectorAll("nav button").forEach((btn) => {
 function setText(elId, text) {
   const el = document.getElementById(elId);
   if (el) el.textContent = text;
+}
+
+// Focus pass (G3): the slot-summary conflict line is mirrored above
+// the Confirm button, so the free-count/conflict state is visible
+// before the tap — the Confirm handler and the server 409 backstop
+// are unchanged. Every writer of #proposal-conflict-status goes
+// through here, including the clear in clearProposalPanels.
+function setConflictStatus(text) {
+  setText("proposal-conflict-status", text);
+  setText("proposal-pre-confirm-hint", text);
 }
 
 // Text only — board data is inserted as text nodes, never as markup,
@@ -820,6 +834,24 @@ function buildPollCard(p, onSelect) {
     else ol.textContent = "Outcome: closed without a winner.";
     card.appendChild(ol);
   }
+  // Focus pass (G12): a closed poll with a winner becomes a plan —
+  // prefill the propose form with the winner as the title (the
+  // applyTemplate prefill pattern). No action on open polls: only a
+  // closed poll has an outcome with a winner.
+  if (p.status === "archived" && out && out.winner) {
+    const winnerLabel = out.winner_label || (pollOptions(p).find((o) => o.key === out.winner) || {}).label || out.winner;
+    const pb = document.createElement("button");
+    pb.type = "button";
+    pb.textContent = "Propose the winning option";
+    pb.addEventListener("click", () => {
+      showScreen("board");
+      setComposerTool("create-proposal");
+      const titleEl = document.getElementById("proposal-title");
+      if (titleEl) titleEl.value = winnerLabel;
+      setText("template-status", "Prefilled from the poll winner — edit the details, then submit.");
+    });
+    card.appendChild(pb);
+  }
   if (p.status === "proposed" && pollCanClose(p)) {
     const closeRow = document.createElement("div");
     const sel = document.createElement("select");
@@ -848,6 +880,14 @@ function buildPollCard(p, onSelect) {
     cb.addEventListener("click", (e) => closePoll(p.id, sel, e.target));
     closeRow.appendChild(cb);
     card.appendChild(closeRow);
+    // Focus pass (G13): say what closing does — "Abandon" vs
+    // "Close with no winner" — and show the decision rule at close
+    // time. With a rule set, "Close with no winner" abandons the
+    // poll (the rule must settle it); without a rule it closes
+    // plainly. Close semantics are unchanged.
+    const closeHint = document.createElement("p");
+    closeHint.textContent = "Closing with a winner records the decision. \u201cClose with no winner\u201d ends the poll undecided" + (pollRule(p) ? " — with a decision rule set, it abandons the poll instead" : "") + "; \u201cAbandon the poll\u201d discards it as abandoned. Rule: " + pollRuleText(p);
+    card.appendChild(closeHint);
   }
   // Replies live on the Proposal screen; a poll card on the board
   // offers the same jump a proposal row does.
@@ -1821,73 +1861,398 @@ async function runDigest() {
 // membershipsCache (status filter) and deleted groups are filtered
 // out there too, so they never appear here. The per-group view is
 // kept as the catchup scope filter — it is not removed.
+// Home is the Catchup screen rebuilt in place (focus pass, 18 Nov
+// 2026). renderCatchup() now just refreshes the home sections and the
+// nav counts; the sections themselves render from already-loaded
+// caches only — no new network calls. renderHome() runs twice per
+// load: early, from renderCatchup() in loadAllInner (so a scope
+// filter change re-renders at once), and again at the end of
+// loadAllInner, once expenses, errands, availability, household and
+// flags have loaded.
 function renderCatchup() {
+  setText("catchup-filter-status", catchupFilter === "all" ? "Showing all groups. Pick one group above to filter to that group only." : "Showing one group only. Pick All groups above to see everything again.");
+  renderHome();
+  updateNavCounts();
+}
+
+// Open a proposal or poll from home: switch to its group when it is
+// not the selected one (same steps as the Board group select), then
+// select it and land on the Proposal screen, where the detail —
+// including a poll's Vote buttons — renders. The synchronous state
+// changes happen before the load, so the screen is already right
+// while the load runs.
+async function openPostFromHome(post) {
+  if (!post) return;
+  if (post.group_id && post.group_id !== selectedGroupId) {
+    selectedGroupId = post.group_id;
+    groupChosenExplicitly = true;
+    if (selectedGroupId) persistGroupSelection(selectedGroupId);
+    clearBoardForGroupSwitch();
+  }
+  selectedProposalId = post.id;
+  const detailEl = document.getElementById("proposal-detail");
+  if (detailEl) detailEl.textContent = "Loading proposal…";
+  clearProposalPanels();
+  showScreen("proposal");
+  await loadAll();
+}
+
+// Open a Board tool from home: show the Board, then open the tool
+// there. The home composer is a launcher, never a second copy of a
+// form, so dirty-form protection never forks.
+function openBoardTool(name) {
+  showScreen("board");
+  setComposerTool(name);
+}
+
+function renderHome() {
+  renderNeedsYou();
+  renderHomeConfirmed();
+  renderHomeMore();
+  renderHouseholdRow();
+  renderComposerFlagGating();
+}
+
+// "What needs you": one merged, tappable list. Rows, in order:
+// proposals awaiting my reply, unvoted open polls, receipts my Muse
+// still has to record (plain text, never a button — receipts are
+// Muse-only by design), money I owe or am owed (SGD settle-up
+// plans), errand runs covering my errands (accept/decline while
+// proposed), stale availability answers (re-confirm). Within a
+// category, soonest deadline / soonest plan date first.
+// Data limits, stated plainly: polls, money, errands and stale
+// answers are loaded for the SELECTED group only, so those rows are
+// shown only when the scope is "all" or that group; proposals and
+// receipts come from the all-groups caches. Poll vote state is known
+// for the selected group only, so a poll in another group is never
+// listed as unvoted. RSVP is the canonical "replied" (Q4): a proposal
+// I RSVP'd to is not awaiting me, even if I never voted.
+function renderNeedsYou() {
+  const ul = document.getElementById("list-needs-you");
+  if (!ul) return;
+  ul.replaceChildren();
+  const rows = [];
   const groupsToShow = catchupFilter === "all"
     ? allGroupsPostsCache
     : allGroupsPostsCache.filter((g) => g.group_id === catchupFilter);
-  const today = new Date(), tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000);
-  const todayStr = localDateString(today), tomorrowStr = localDateString(tomorrow);
-  const confirmed = [], awaitingYou = [], awaitingOthers = [], conflicts = [];
-  const quietNames = [];
+  const scopeIsSelectedGroup = catchupFilter === "all" || catchupFilter === selectedGroupId;
+  const prefixFor = (g) => (catchupFilter === "all" ? ("[" + g.group_name + "] ") : "");
+  const dateOf = (p) => {
+    const d = (p.data && (p.data.deadline_at || p.data.starts_at)) || null;
+    const ms = d ? new Date(d).getTime() : NaN;
+    return Number.isNaN(ms) ? Infinity : ms;
+  };
   for (const g of groupsToShow) {
-    const roots = (g.posts || []).filter((p) => !p.parent_id);
-    if (roots.length === 0) { quietNames.push(g.group_name); continue; }
-    const prefix = catchupFilter === "all" ? ("[" + g.group_name + "] ") : "";
-    for (const p of roots) {
-      const title = prefix + (p.title || "(untitled)");
-      const deadline = p.data && p.data.deadline_at ? (" — Needs reply by " + formatDeadline(p.data.deadline_at)) : "";
-      if (p.status === "confirmed") {
-        const startDate = p.data && p.data.starts_at ? localDateString(new Date(p.data.starts_at)) : null;
-        if (startDate === todayStr || startDate === tomorrowStr || !startDate) confirmed.push(title + (startDate ? "" : " (date not recorded)"));
-      } else if (p.status === "conflict") {
-        conflicts.push(title + deadline);
-      } else if (p.status === "proposed" || p.status === "checking") {
-        if (p.author_id === currentUserId) awaitingOthers.push(title + deadline);
-        else awaitingYou.push(title + deadline);
-        if (p.data && p.data.deadline_at) conflicts.push(title + deadline);
+    const prefix = prefixFor(g);
+    for (const p of (g.posts || [])) {
+      if (p.parent_id) continue;
+      if ((p.status === "proposed" || p.status === "checking") && p.author_id !== currentUserId) {
+        if (p.type === "poll") {
+          // Unvoted open poll — vote state is known for the selected
+          // group only, so only polls there can be listed as unvoted.
+          if (g.group_id !== selectedGroupId) continue;
+          if (!pollIsOpen(p) || myPollVotes[p.id] !== undefined) continue;
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.textContent = "Vote on " + (p.title || "(untitled)");
+          const label = document.createElement("span");
+          label.className = "state-label";
+          label.textContent = "awaiting your vote";
+          btn.appendChild(document.createTextNode(" "));
+          btn.appendChild(label);
+          if (p.data && p.data.deadline) btn.appendChild(document.createTextNode(" — closes " + formatWhen(p.data.deadline)));
+          btn.addEventListener("click", () => { openPostFromHome(p); });
+          rows.push({ cat: 1, date: dateOf(p), el: btn });
+        } else if (p.type === "proposal") {
+          if (myRsvps[p.id]) continue;
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.textContent = prefix + "Reply to " + (p.title || "(untitled)");
+          const label = document.createElement("span");
+          label.className = "state-label";
+          label.textContent = "awaiting your reply";
+          btn.appendChild(document.createTextNode(" "));
+          btn.appendChild(label);
+          if (p.data && p.data.deadline_at) btn.appendChild(document.createTextNode(" — Needs reply by " + formatDeadline(p.data.deadline_at)));
+          btn.addEventListener("click", () => { openPostFromHome(p); });
+          rows.push({ cat: 0, date: dateOf(p), el: btn });
+        }
       }
     }
   }
-  renderList("list-confirmed", confirmed, "No confirmed plans today/tomorrow.");
-  // Commitment record (V1 finish): my confirmed commitments across
-  // all groups (or the one filtered group), with my receipt, the
-  // rule used, and what is still waiting. Plain-text lines, no pills.
-  // The waiting list is filtered to what the receipt line does not
-  // already say, so the same fact is never stated twice.
+  // Receipts: my confirmed commitments with no receipt yet. Plain
+  // text, never a button — a receipt reports the Muse's own side,
+  // and only a Muse records one.
   const commGroups = catchupFilter === "all" ? myCommitmentsCache : myCommitmentsCache.filter((c) => c.group_id === catchupFilter);
-  const commLines = commGroups.map((c) => {
-    const when = c.starts_at ? formatWhen(c.starts_at) : "date not recorded";
+  for (const c of (commGroups || [])) {
+    if (c.my_receipt) continue;
     const prefix = catchupFilter === "all" ? ("[" + (c.group_name || "(unnamed group)") + "] ") : "";
-    const receipt = c.my_receipt ? ("my receipt: calendar " + (c.my_receipt.calendar || "?")) : "my receipt: not yet written";
-    // Fix pass: when no rule was used there is no "via" to print —
-    // the old code printed a bare "via —" between separators.
-    const rule = c.rule_used ? ("via " + (c.rule_used === "manual" ? "manual confirm" : "rule “" + c.rule_used + "”")) : "";
-    const waiting = (c.waiting || []).filter((w) => w.indexOf("receipt not yet written") !== 0 && w !== "calendar entry failed" && w !== "calendar entry skipped");
-    const segments = [prefix + (c.title || "(untitled)") + " — " + when, receipt];
-    if (rule) segments.push(rule);
-    segments.push(waiting.length > 0 ? "still waiting: " + waiting.join("; ") : "nothing waiting");
-    return segments.join(" — ");
-  });
-  renderList("list-commitments", commLines, myCommitmentsError ? "Could not load your commitments: " + myCommitmentsError + " Reload the page to try again." : "No confirmed plans yet.");
-  renderList("list-awaiting-you", awaitingYou, "Nothing awaiting you.");
-  // Character-as-state: when something is waiting on you, M and F
-  // hold out the blank bubble — the waiting state, drawn, not told.
-  // The image carries its own green frame, so it sits bare.
+    const li = document.createElement("li");
+    li.textContent = prefix + "Receipt for " + (c.title || "(untitled)") + " — my receipt: not yet written. Your Muse records the receipt after confirming.";
+    const ms = c.starts_at ? new Date(c.starts_at).getTime() : NaN;
+    rows.push({ cat: 2, date: Number.isNaN(ms) ? Infinity : ms, el: li });
+  }
+  // Money: SGD settle-up plans for the selected group only. The
+  // settle-up plan is the who-pays-whom source; balances alone have
+  // no counterparty, so they cannot make a "you owe <name>" line.
+  if (scopeIsSelectedGroup && lastExpensesData && !lastExpensesError) {
+    const su = lastExpensesData.settle_up || null;
+    const groupPrefix = catchupFilter === "all" ? ("[" + (selectedGroupName() || "this group") + "] ") : "";
+    for (const plan of (su && su.plans) || []) {
+      if (plan.currency !== "SGD") continue;
+      for (const pay of (plan.payments || [])) {
+        if (pay.from_user_id === currentUserId) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.textContent = groupPrefix + "You owe " + (pay.to_name || pay.to_user_id) + " $" + expenseMoney(pay.amount_cents / 100) + " (SGD)";
+          btn.addEventListener("click", () => { openBoardTool("expenses"); });
+          rows.push({ cat: 3, date: Infinity, el: btn });
+        } else if (pay.to_user_id === currentUserId) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.textContent = groupPrefix + (pay.from_name || pay.from_user_id) + " owes you $" + expenseMoney(pay.amount_cents / 100) + " (SGD)";
+          btn.addEventListener("click", () => { openBoardTool("expenses"); });
+          rows.push({ cat: 3, date: Infinity, el: btn });
+        }
+      }
+    }
+  }
+  // Errand runs covering my errands, still proposed: accept or
+  // decline in place, same proxy actions as the errands tool.
+  // Errands are selected-group only, and the feature must be on.
+  if (scopeIsSelectedGroup && !(loadedFlags && loadedFlags.shared_errands === false) && lastSharedErrandsData) {
+    const covering = ((lastSharedErrandsData.runs || {}).runs_covering_me) || [];
+    const groupPrefix = catchupFilter === "all" ? ("[" + (selectedGroupName() || "this group") + "] ") : "";
+    for (const r of covering) {
+      if (r.status !== "proposed") continue;
+      for (const it of (r.items || [])) {
+        if (it.status !== "pending") continue;
+        const li = document.createElement("li");
+        const span = document.createElement("span");
+        span.textContent = groupPrefix + "Accept / decline " + (r.runner_name || "someone") + "’s run — " + r.store + " — “" + it.item + "”";
+        li.appendChild(span);
+        const acceptBtn = document.createElement("button");
+        acceptBtn.type = "button"; acceptBtn.textContent = "Accept";
+        acceptBtn.addEventListener("click", async () => {
+          setText("errand-list-status", "Accepting…");
+          await withBusy(acceptBtn, "Accepting…", async () => {
+            const { error } = await callBoardProxy({ action: "accept-run", run_id: r.id, errand_id: it.errand_id });
+            setText("errand-list-status", error ? "Could not accept: " + error.message : "Accepted — the runner can now see your name. Sort out contact between yourselves.");
+            if (!error) { await loadSharedErrands(); await loadAll(); }
+          });
+        });
+        li.appendChild(document.createTextNode(" "));
+        li.appendChild(acceptBtn);
+        const declineBtn = document.createElement("button");
+        declineBtn.type = "button"; declineBtn.textContent = "Decline";
+        declineBtn.addEventListener("click", async () => {
+          setText("errand-list-status", "Declining…");
+          await withBusy(declineBtn, "Declining…", async () => {
+            const { error } = await callBoardProxy({ action: "decline-run", run_id: r.id, errand_id: it.errand_id });
+            setText("errand-list-status", error ? "Could not decline: " + error.message : "Declined — your errand stays open for another runner.");
+            if (!error) { await loadSharedErrands(); await loadAll(); }
+          });
+        });
+        li.appendChild(document.createTextNode(" "));
+        li.appendChild(declineBtn);
+        rows.push({ cat: 4, date: Infinity, el: li });
+      }
+    }
+  }
+  // Stale availability: a stale answer silently blocks confirmation
+  // server-side, so the row routes to the My availability tool,
+  // where Re-confirm lives. Selected group only.
+  if (scopeIsSelectedGroup && lastMyAvailabilityData && !lastMyAvailabilityError) {
+    const staleEnforced = lastMyAvailabilityData.stale_enforced === true;
+    const groupPrefix = catchupFilter === "all" ? ("[" + (selectedGroupName() || "this group") + "] ") : "";
+    for (const r of (lastMyAvailabilityData.availability || [])) {
+      if (!staleEnforced || r.fresh !== false) continue;
+      const daysAgo = r.updated_at ? Math.floor((Date.now() - new Date(r.updated_at).getTime()) / 86400000) : null;
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.textContent = groupPrefix + "Re-confirm your availability — " + formatWhen(r.start_at) + " – " + formatWhen(r.end_at);
+      const label = document.createElement("span");
+      label.className = "state-label";
+      label.textContent = "stale — " + (daysAgo === null ? "answer too old" : daysAgo + (daysAgo === 1 ? " day" : " days") + " old");
+      btn.appendChild(document.createTextNode(" "));
+      btn.appendChild(label);
+      btn.addEventListener("click", () => { openBoardTool("my-availability"); });
+      const ms = r.start_at ? new Date(r.start_at).getTime() : NaN;
+      rows.push({ cat: 5, date: Number.isNaN(ms) ? Infinity : ms, el: btn });
+    }
+  }
+  rows.sort((a, b) => (a.cat - b.cat) || (a.date - b.date));
+  if (rows.length === 0) {
+    const li = document.createElement("li");
+    li.textContent = "Nothing needs you.";
+    ul.appendChild(li);
+  } else {
+    for (const row of rows) {
+      if (row.el.tagName === "LI") ul.appendChild(row.el);
+      else {
+        const li = document.createElement("li");
+        li.appendChild(row.el);
+        ul.appendChild(li);
+      }
+    }
+  }
+  // Character-as-state: M and F hold out the blank bubble only while
+  // something needs you — the image carries its own green frame, so
+  // it sits bare.
   const awaitingVisual = document.getElementById("catchup-awaiting-visual");
   if (awaitingVisual) {
     awaitingVisual.replaceChildren();
-    if (awaitingYou.length > 0) {
+    if (rows.length > 0) {
       const img = document.createElement("img");
       img.src = "images/state-awaiting-you.png";
       img.alt = "M and F holding out a blank plan — something is waiting on you";
       awaitingVisual.appendChild(img);
     }
   }
-  renderList("list-awaiting-others", awaitingOthers, "Nothing awaiting others.");
-  renderList("list-conflicts", conflicts, "No conflicts or deadlines.");
-  renderList("list-quiet", quietNames.length > 0 ? ["Quiet groups: " + quietNames.join(", ")] : [], "No quiet groups.");
-  setText("catchup-filter-status", catchupFilter === "all" ? "Showing all groups. Pick one group above to filter to that group only." : "Showing one group only. Pick All groups above to see everything again.");
-  updateNavCounts();
+}
+
+// "Confirmed plans": green buildPlanCard cards, plans-only, from the
+// all-groups cache under the scope filter. Upcoming confirmed plans
+// in the next 14 days first, then a "Later" group (beyond 14 days,
+// or no date recorded). Past confirmed plans are not listed here —
+// they are still on the Board timeline. Each card carries its
+// receipt line, merged from myCommitmentsCache by post_id (the
+// board-proxy my-commitments entries carry post_id).
+function renderHomeConfirmed() {
+  const wrap = document.getElementById("list-home-confirmed");
+  if (!wrap) return;
+  wrap.replaceChildren();
+  const groupsToShow = catchupFilter === "all"
+    ? allGroupsPostsCache
+    : allGroupsPostsCache.filter((g) => g.group_id === catchupFilter);
+  const plans = [];
+  for (const g of groupsToShow) {
+    for (const p of (g.posts || [])) {
+      if (!p.parent_id && p.type === "proposal" && p.status === "confirmed") plans.push(p);
+    }
+  }
+  const now = new Date();
+  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const laterCutoff = todayStart + 14 * 86400000;
+  const startMs = (p) => {
+    const d = p.data && p.data.starts_at ? new Date(p.data.starts_at).getTime() : NaN;
+    return Number.isNaN(d) ? Infinity : d;
+  };
+  const upcoming = plans.filter((p) => startMs(p) >= todayStart && startMs(p) < laterCutoff).sort((a, b) => startMs(a) - startMs(b));
+  // Later is future plans beyond 14 days, plus plans with no date.
+  // Past confirmed plans are in neither group — they stay on the
+  // Board timeline, not on Home.
+  const later = plans.filter((p) => startMs(p) >= laterCutoff).sort((a, b) => startMs(a) - startMs(b));
+  const renderGroup = (list) => {
+    for (const p of list) {
+      const who = postAuthorNames[p.author_id] || "someone";
+      const when = p.created_at ? formatWhen(p.created_at) : "";
+      const card = buildPlanCard(p, " · " + who + (when ? " · " + when : ""), () => { openPostFromHome(p); });
+      const comm = (myCommitmentsCache || []).find((c) => c.post_id === p.id);
+      if (comm) {
+        const receipt = comm.my_receipt ? ("my receipt: calendar " + (comm.my_receipt.calendar || "?")) : "my receipt: not yet written — your Muse records the receipt after confirming";
+        const rule = comm.rule_used ? ("via " + (comm.rule_used === "manual" ? "manual confirm" : "rule “" + comm.rule_used + "”")) : "";
+        const waiting = (comm.waiting || []).filter((w) => w.indexOf("receipt not yet written") !== 0 && w !== "calendar entry failed" && w !== "calendar entry skipped");
+        const line = document.createElement("p");
+        line.className = "plan-receipt";
+        line.textContent = receipt + (rule ? " · " + rule : "") + (waiting.length > 0 ? " · still waiting: " + waiting.join("; ") : "");
+        card.appendChild(line);
+      }
+      wrap.appendChild(card);
+    }
+  };
+  if (upcoming.length === 0 && later.length === 0) {
+    const p = document.createElement("p");
+    p.textContent = "No confirmed plans yet.";
+    wrap.appendChild(p);
+    return;
+  }
+  renderGroup(upcoming);
+  if (later.length > 0) {
+    const h = document.createElement("h4");
+    h.textContent = "Later";
+    wrap.appendChild(h);
+    renderGroup(later);
+  }
+}
+
+// "More": parked tools, behind flags. One row per parked tool with
+// its FEATURE_FLAG_DESCRIPTIONS text. Flag ON (or unknown — not
+// loaded yet) opens it on the Board; flag OFF is inert text
+// ("Off — enable in Settings") and never opens a dead end.
+// Supporting tools stay on the Board composer only.
+const PARKED_HOME_MORE = [
+  { label: "Shared lists", tool: "shared-lists", flag: "shared_lists" },
+  { label: "Tasks", tool: "tasks", flag: "tasks" },
+  { label: "Trip itineraries", tool: "itineraries", flag: "trip_itineraries" },
+  { label: "Reminders", tool: "reminders", flag: "reminders" },
+  { label: "Time holds", tool: "holds", flag: "short_holds" },
+  { label: "Short-notice openings", tool: "short-notice", flag: "short_notice" },
+  { label: "Shared interests", tool: "shared-interests", flag: "shared_interests" },
+  { label: "Share the effort", tool: "fair-effort", flag: "fair_effort" },
+  { label: "Linked swaps", tool: "linked-swaps", flag: "linked_swaps" },
+  { label: "Handovers", tool: "handovers", flag: "handovers" },
+  { label: "Help matching", tool: "help-matching", flag: "help_matching" },
+  { label: "Carpooling", tool: "carpooling", flag: "carpooling" },
+  { label: "Borrowing and lending", tool: "borrowing", flag: "borrowing" },
+  { label: "Shared things", tool: "shared-things", flag: "shared_things" },
+  { label: "Group orders", tool: "group-orders", flag: "group_orders" },
+  { label: "Gifts and surprises", tool: "gifts", flag: "gifts" },
+  { label: "Mutual introductions", tool: "introductions", flag: "introductions" },
+  { label: "Memories", tool: "memories", flag: "memories" },
+  { label: "Webhooks & API", tool: "webhooks", flag: "webhooks" },
+];
+function renderHomeMore() {
+  const ul = document.getElementById("list-home-more");
+  if (!ul) return;
+  ul.replaceChildren();
+  for (const row of PARKED_HOME_MORE) {
+    const li = document.createElement("li");
+    const desc = FEATURE_FLAG_DESCRIPTIONS[row.flag] || row.label;
+    const off = !!(loadedFlags && loadedFlags[row.flag] === false);
+    if (off) {
+      li.textContent = desc + " — Off — enable in Settings";
+    } else {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.textContent = desc;
+      btn.addEventListener("click", () => { openBoardTool(row.tool); });
+      li.appendChild(btn);
+    }
+    ul.appendChild(li);
+  }
+}
+
+// "Household" summary row (Q1 definition, focus pass): the household
+// queue is a PWA view over existing data — NO new server model, NO
+// new board-proxy actions. It is the household limits (from
+// list-household-limits) + open shared errands (from list-errands) +
+// open proposals in scope (proposed/checking). There is no stored
+// binding between a limit and a proposal: a limit "binds" a proposal
+// when the per-proposal household check — or the server 409 at
+// confirm — says so, so the row counts open proposals in scope as
+// the candidate set the limits apply to. The row links to the Board
+// household tool; it never reproduces the tool.
+function renderHouseholdRow() {
+  const el = document.getElementById("home-household-summary");
+  const btn = document.getElementById("btn-home-household");
+  if (!el) return;
+  if (loadedFlags && loadedFlags.household_limits === false) {
+    el.textContent = "Household is off for this group — enable it in Settings.";
+    if (btn) btn.disabled = true;
+    return;
+  }
+  if (btn) btn.disabled = false;
+  const limits = (lastHouseholdData && lastHouseholdData.limits) || [];
+  const errands = ((lastSharedErrandsData && lastSharedErrandsData.errands && lastSharedErrandsData.errands.errands) || []);
+  let openProposals = 0;
+  for (const g of (allGroupsPostsCache || [])) {
+    if (catchupFilter !== "all" && g.group_id !== catchupFilter) continue;
+    for (const p of (g.posts || [])) {
+      if (!p.parent_id && p.type === "proposal" && (p.status === "proposed" || p.status === "checking")) openProposals++;
+    }
+  }
+  el.textContent = limits.length + (limits.length === 1 ? " limit" : " limits") + " · " + errands.length + (errands.length === 1 ? " open errand" : " open errands") + " · " + openProposals + (openProposals === 1 ? " open proposal" : " open proposals");
 }
 
 // Overhaul: nav badges — quiet mono counts, no pills. Catchup shows
@@ -1946,7 +2311,7 @@ async function loadSlotSummary(proposal, seq) {
   if (!proposal || !proposal.data || !proposal.data.starts_at || !proposal.data.ends_at) {
     if (statusEl) statusEl.textContent = "Select a proposal with a start and end time to see its slot summary.";
     renderList("list-slot-summary", [], "No slots to show.");
-    setText("proposal-conflict-status", "");
+    setConflictStatus("");
     return;
   }
   if (statusEl) statusEl.textContent = "Loading slot summary…";
@@ -1961,7 +2326,7 @@ async function loadSlotSummary(proposal, seq) {
   if ((agg.error && !agg.data) || (cc.error && !cc.data)) {
     if (statusEl) statusEl.textContent = "Slot summary is not available right now. This can happen if you opted out of free/busy sharing, if the summary functions are not available, or if you are not an active member of this group — it does not mean the proposal is broken.";
     renderList("list-slot-summary", [], "No slots to show.");
-    setText("proposal-conflict-status", "");
+    setConflictStatus("");
     return;
   }
   const slots = (agg.data && agg.data.slots) || [];
@@ -1985,12 +2350,48 @@ async function loadSlotSummary(proposal, seq) {
     // re-check staleness here too — a quick proposal switch used
     // to let the old proposal's slot text land on the new one.
     if (stale()) return;
-    if (st === "confirmed") setText("proposal-conflict-status", "Conflict status: confirmed — all sharers are free for the whole window (" + freeCount + " of " + total + ").");
-    else if (st === "conflict") setText("proposal-conflict-status", "Conflict status: conflict — the window does not work for everyone (" + freeCount + " of " + total + " sharers free). Busy names are never shown here." + outstandingText);
-    else setText("proposal-conflict-status", "Conflict status: checking — " + freeCount + " of " + total + " sharers free so far, and the window is not fully covered yet." + outstandingText);
+    if (st === "confirmed") setConflictStatus("Conflict status: confirmed — all sharers are free for the whole window (" + freeCount + " of " + total + ").");
+    else if (st === "conflict") setConflictStatus("Conflict status: conflict — the window does not work for everyone (" + freeCount + " of " + total + " sharers free). Busy names are never shown here." + outstandingText);
+    else setConflictStatus("Conflict status: checking — " + freeCount + " of " + total + " sharers free so far, and the window is not fully covered yet." + outstandingText);
   } else {
-    setText("proposal-conflict-status", "");
+    setConflictStatus("");
   }
+}
+
+// Focus pass (G7): household verdict line on the Proposal screen —
+// read-only display of the existing check-household-limits result
+// for the selected proposal. Once per proposal, like the slot
+// summary (slotSummaryForProposal); cleared in clearProposalPanels.
+let householdVerdictForProposal = null;
+async function refreshHouseholdVerdict() {
+  const el = document.getElementById("proposal-household-verdict");
+  if (!el) return;
+  const proposal = (postsCache || []).find((p) => p.id === selectedProposalId) || null;
+  if (!proposal || proposal.type !== "proposal") {
+    el.textContent = "";
+    householdVerdictForProposal = null;
+    return;
+  }
+  if (householdVerdictForProposal === proposal.id) return;
+  householdVerdictForProposal = proposal.id;
+  if (loadedFlags && loadedFlags.household_limits === false) {
+    el.textContent = "Household: that feature is off for this group — enable it in Settings.";
+    return;
+  }
+  el.textContent = "Household: checking…";
+  const { data: result, error } = await callBoardProxy({ action: "check-household-limits", proposal_id: proposal.id }).catch(() => ({ data: null, error: { message: "Board connection failed." } }));
+  if (householdVerdictForProposal !== proposal.id) return;
+  if (error || !result || !Array.isArray(result.limits)) {
+    if (error && error.code === "feature_disabled") el.textContent = "Household: that feature is off for this group — enable it in Settings.";
+    else el.textContent = "Household: could not check this plan" + (error && error.message ? ": " + error.message : "") + ".";
+    return;
+  }
+  if (result.limits.length === 0) {
+    el.textContent = "Household: no household limits agreed yet — nothing to check against.";
+    return;
+  }
+  const violated = result.limits.filter((c) => c.status === "violated");
+  el.textContent = "Household: " + (violated.length === 0 ? "fits every household limit" : "breaks " + violated.length + (violated.length === 1 ? " household limit" : " household limits")) + " — " + result.limits.map((c) => householdCheckText(c)).join("; ") + ".";
 }
 
 // G3 fix round 2: the signed-in user, cached for the page session.
@@ -3693,13 +4094,20 @@ let expenseByItemRows = [];
 let expenseFormMembersKey = "";
 let expenseFormDirty = false;
 let editingExpenseId = null;
-// Settle-up (v37): the currency the converted view targets, chosen in
-// the Settle up block; null means the server default (the currency
-// with the most unsettled expenses). Module state, not form state, so
-// a realtime re-render never loses the choice.
-let expenseConvertTo = null;
 
 function expenseMoney(n) { return Number(n).toFixed(2); }
+// Focus pass: a settle-up payment in "you" framing — "You owe <name>
+// $X" / "<name> owes you $X" — instead of bare names. The balances
+// line uses the same framing (see renderExpenses), where there is
+// no counterparty to name.
+function settleUpPaymentText(pay, currency, myUserId) {
+  const from = pay.from_name || pay.from_user_id;
+  const to = pay.to_name || pay.to_user_id;
+  const amount = expenseMoney(pay.amount_cents / 100) + " " + currency;
+  if (myUserId && pay.from_user_id === myUserId) return "You owe " + to + " " + amount;
+  if (myUserId && pay.to_user_id === myUserId) return from + " owes you " + amount;
+  return from + " pays " + to + " " + amount;
+}
 function expenseSharesText(exp) {
   const shares = exp.shares || [];
   if (shares.length === 0) return "no shares";
@@ -3766,12 +4174,8 @@ function updateExpenseTaxUI() {
     totalEl.textContent = "";
     return;
   }
-  const currency = (document.getElementById("expense-currency") || {}).value || "";
-  if (currency.trim().toUpperCase() !== "SGD") {
-    amountInput.disabled = false;
-    totalEl.textContent = "Service charge and GST only apply to SGD expenses.";
-    return;
-  }
+  // Focus pass (Q6): expenses are SGD-only — the form carries fixed
+  // SGD, never a typed code, so the tax section always applies.
   const subtotalRaw = (document.getElementById("expense-tax-subtotal") || {}).value || "";
   const scRaw = (document.getElementById("expense-tax-sc-rate") || {}).value || "";
   const gstRaw = (document.getElementById("expense-tax-gst-rate") || {}).value || "";
@@ -3951,14 +4355,16 @@ function startExpenseEdit(exp) {
   const titleInput = document.getElementById("expense-title");
   const payerSel = document.getElementById("expense-payer");
   const amountInput = document.getElementById("expense-amount");
-  const currencyInput = document.getElementById("expense-currency");
   const noteInput = document.getElementById("expense-note");
   const splitSel = document.getElementById("expense-split-type");
-  if (!titleInput || !payerSel || !amountInput || !currencyInput || !noteInput || !splitSel) return;
+  if (!titleInput || !payerSel || !amountInput || !noteInput || !splitSel) return;
   titleInput.value = exp.title || "";
   payerSel.value = exp.payer_id || "";
   amountInput.value = exp.amount !== undefined && exp.amount !== null ? String(exp.amount) : "";
-  currencyInput.value = exp.currency || "SGD";
+  // Focus pass (Q6): the form is SGD-locked — an edited legacy
+  // non-SGD expense keeps its stored currency on display, but a
+  // save re-saves it as SGD, because the form no longer carries
+  // the old code. (See the build log.)
   noteInput.value = exp.note || "";
   const split = exp.split || { type: "equal", participants: [] };
   splitSel.value = split.type || "equal";
@@ -4017,7 +4423,7 @@ function renderExpenses(expensesData, expensesError, myRole, myUserId) {
     const rateForm = document.getElementById("form-log-exchange-rate");
     if (rateForm) rateForm.hidden = true;
     const ratesListEl = document.getElementById("list-exchange-rates");
-    if (ratesListEl) ratesListEl.replaceChildren();
+    if (ratesListEl) { ratesListEl.replaceChildren(); ratesListEl.hidden = true; }
     return;
   }
   const expenses = (expensesData && expensesData.expenses) || [];
@@ -4031,96 +4437,84 @@ function renderExpenses(expensesData, expensesError, myRole, myUserId) {
       balancesEl.textContent = bals.map((b) => {
         const parts = (b.balances || []).map((e) => {
           const net = Number(e.net);
-          if (net > 0) return (e.display_name || e.user_id) + " is owed " + expenseMoney(net);
-          if (net < 0) return (e.display_name || e.user_id) + " owes " + expenseMoney(-net);
-          return (e.display_name || e.user_id) + " is even";
+          const isMe = !!(myUserId && e.user_id === myUserId);
+          if (net > 0) return isMe ? "You are owed " + expenseMoney(net) : (e.display_name || e.user_id) + " is owed " + expenseMoney(net);
+          if (net < 0) return isMe ? "You owe " + expenseMoney(-net) : (e.display_name || e.user_id) + " owes " + expenseMoney(-net);
+          return isMe ? "You are even" : (e.display_name || e.user_id) + " is even";
         });
         return "Balances (" + b.currency + "): " + parts.join(", ") + ".";
       }).join(" ");
     }
   }
-  // Settle-up (v37): one who-pays-whom plan per currency, the
-  // multi-currency flag, the converted view, the rate-logging toggle
-  // (Owner/Admin only), the rate-log form (writers, only while
-  // logging is on), and the logged-rates list. The rate form is
-  // static HTML, so a realtime refresh never wipes what is typed
-  // (the Trip-itineraries clobber lesson); only its `hidden` state
-  // is driven here. The convert-to choice lives in the module-level
-  // expenseConvertTo, so a re-render never loses it.
+  // Focus pass (Q6): the FX UI is hidden — the rate-logging toggle,
+  // the rate-log form, and the logged-rates list are never rendered,
+  // even when the server returns rates for legacy multi-currency
+  // expenses. The elements stay in the DOM (their listeners attach
+  // at load), but they stay hidden and empty. The converted view
+  // and the convert-to choice are dropped with them (see below).
   const settleUpEl = document.getElementById("expenses-settle-up");
   const isOwnerOrAdmin = myRole === "Owner" || myRole === "Admin";
   const canWriteExpenses = isOwnerOrAdmin || myRole === "Member";
-  const rateLoggingOn = expensesData && expensesData.exchange_rate_logging === true;
   const loggingRow = document.getElementById("exchange-rate-logging-row");
-  if (loggingRow) {
-    loggingRow.hidden = !isOwnerOrAdmin;
-    if (isOwnerOrAdmin) {
-      const loggingBox = document.getElementById("exchange-rate-logging");
-      if (loggingBox) loggingBox.checked = rateLoggingOn;
-    }
-  }
+  if (loggingRow) loggingRow.hidden = true;
   const rateForm = document.getElementById("form-log-exchange-rate");
-  if (rateForm) rateForm.hidden = !(rateLoggingOn && canWriteExpenses);
+  if (rateForm) rateForm.hidden = true;
   const ratesListEl = document.getElementById("list-exchange-rates");
-  if (ratesListEl) {
-    ratesListEl.replaceChildren();
-    for (const r of (expensesData && expensesData.exchange_rates) || []) {
-      const li = document.createElement("li");
-      li.textContent = r.from_currency + "→" + r.to_currency + " " + r.rate + " on " + r.rate_date + (r.created_by_name ? " — by " + r.created_by_name : "");
-      ratesListEl.appendChild(li);
-    }
-  }
+  if (ratesListEl) { ratesListEl.replaceChildren(); ratesListEl.hidden = true; }
   if (settleUpEl) {
     settleUpEl.replaceChildren();
     const su = (expensesData && expensesData.settle_up) || null;
     const currencies = (su && su.currencies) || [];
-    const planLines = [];
-    if (su && su.multi_currency) planLines.push("Expenses span " + currencies.join(" and ") + " — settle each currency separately.");
+    // Focus pass (Q6): the converted-settle-up view is hidden —
+    // the PWA never renders converted lines or the convert-to
+    // choice, even when the server returns them for legacy
+    // multi-currency expenses. Per-currency plans still render.
+    if (su && su.multi_currency) {
+      const note = document.createElement("p");
+      note.textContent = "Expenses span " + currencies.join(" and ") + " — settle each currency separately.";
+      settleUpEl.appendChild(note);
+    }
     let allPlansEmpty = true;
     for (const plan of (su && su.plans) || []) {
       if (!plan.payments || plan.payments.length === 0) continue;
       allPlansEmpty = false;
-      planLines.push("Settle up (" + plan.currency + "): " + plan.payments.map((p) => (p.from_name || p.from_user_id) + " pays " + (p.to_name || p.to_user_id) + " " + expenseMoney(p.amount_cents / 100) + " " + plan.currency).join(", ") + ".");
-    }
-    if (currencies.length > 0 && allPlansEmpty) planLines.push("Nothing to settle — all balances are even.");
-    const conv = expensesData && expensesData.converted_settle_up;
-    const missing = expensesData && expensesData.conversion_missing;
-    if (conv) {
-      if (conv.payments && conv.payments.length > 0) {
-        planLines.push("Converted to " + conv.currency + ": " + conv.payments.map((p) => (p.from_name || p.from_user_id) + " pays " + (p.to_name || p.to_user_id) + " " + expenseMoney(p.amount_cents / 100) + " " + conv.currency).join(", ") + ".");
-      } else {
-        planLines.push("Converted to " + conv.currency + ": nothing to settle — all balances are even.");
+      for (const pay of plan.payments) {
+        const p = document.createElement("p");
+        p.textContent = "Settle up (" + plan.currency + "): " + settleUpPaymentText(pay, plan.currency, myUserId) + ".";
+        // Focus pass (Q3): one "Mark as paid" per payment — it
+        // flips the underlying UNSETTLED expenses in this plan's
+        // currency to settled via the existing set-expense-settled
+        // action (the server returns no expense ids on a plan, so
+        // the plan's currency is the binding). Same writers as
+        // the settle toggle.
+        if (canWriteExpenses) {
+          const paidBtn = document.createElement("button");
+          paidBtn.type = "button";
+          paidBtn.textContent = "Mark as paid";
+          paidBtn.addEventListener("click", async () => {
+            const unpaid = expenses.filter((x) => !x.settled && (x.currency || "SGD") === plan.currency);
+            if (unpaid.length === 0) { setText("expenses-status", "Nothing unsettled in " + plan.currency + " — already settled."); return; }
+            setText("expenses-status", "Marking " + unpaid.length + (unpaid.length === 1 ? " expense" : " expenses") + " as settled…");
+            await withBusy(paidBtn, "Saving…", async () => {
+              let done = 0, firstError = null;
+              for (const exp of unpaid) {
+                const { error } = await callBoardProxy({ action: "set-expense-settled", expense_id: exp.id, settled: true });
+                if (error) { if (!firstError) firstError = error; break; }
+                done += 1;
+              }
+              setText("expenses-status", firstError ? "Could not mark as paid: " + firstError.message + " (" + done + " of " + unpaid.length + " settled)." : "Marked " + done + (done === 1 ? " expense" : " expenses") + " as settled — " + settleUpPaymentText(pay, plan.currency, myUserId) + ".");
+              if (!firstError) { await loadExpenses(); await loadAll(); }
+            });
+          });
+          p.appendChild(paidBtn);
+        }
+        settleUpEl.appendChild(p);
       }
-      for (const r of conv.rates_used || []) {
-        planLines.push("Converted at the " + r.from_currency + "→" + r.to_currency + " rate logged for " + r.rate_date + " (" + r.rate + (r.inverted ? ", inverted from the logged reverse rate" : "") + ").");
-      }
-    } else if (missing && missing.length > 0) {
-      planLines.push("Can't convert to " + missing[0].to_currency + ": no " + missing.map((m) => m.from_currency + "→" + m.to_currency + " rate logged for " + m.rate_date).join(", ") + ".");
     }
-    for (const line of planLines) {
+    if (currencies.length > 0 && allPlansEmpty) {
       const p = document.createElement("p");
-      p.textContent = line;
+      p.textContent = "Nothing to settle — all balances are even.";
       settleUpEl.appendChild(p);
-    }
-    if (su && su.multi_currency && currencies.length > 1) {
-      const label = document.createElement("label");
-      label.textContent = "Convert to ";
-      const select = document.createElement("select");
-      select.id = "expense-convert-to";
-      for (const c of currencies) {
-        const opt = document.createElement("option");
-        opt.value = c; opt.textContent = c;
-        select.appendChild(opt);
-      }
-      const effective = (expenseConvertTo && currencies.includes(expenseConvertTo)) ? expenseConvertTo
-        : (conv && conv.currency) || (missing && missing.length > 0 && missing[0].to_currency) || currencies[0];
-      select.value = effective;
-      select.addEventListener("change", async () => {
-        expenseConvertTo = select.value;
-        await loadExpenses();
-      });
-      label.appendChild(select);
-      settleUpEl.appendChild(label);
     }
   }
   if (expenses.length === 0) {
@@ -4148,7 +4542,9 @@ function renderExpenses(expensesData, expensesError, myRole, myUserId) {
     if (canWrite) {
       const settleBtn = document.createElement("button");
       settleBtn.type = "button";
-      settleBtn.textContent = exp.settled ? "Settled" : "Mark settled";
+      // Focus pass (G11): the settled-state button never looks like
+      // a status badge — "Reopen" reopens, "Mark settled" settles.
+      settleBtn.textContent = exp.settled ? "Reopen" : "Mark settled";
       settleBtn.addEventListener("click", async () => {
         setText("expenses-status", exp.settled ? "Reopening expense…" : "Marking expense settled…");
         await withBusy(settleBtn, "Saving…", async () => {
@@ -4183,6 +4579,9 @@ function renderExpenses(expensesData, expensesError, myRole, myUserId) {
     ul.appendChild(li);
   }
 }
+// Focus pass: keep the last expenses payload so the home
+// "needs you" list can read it without a new network call.
+let lastExpensesData = null, lastExpensesError = null;
 async function loadExpenses(seq) {
   const ul = document.getElementById("list-expenses");
   if (!ul) return;
@@ -4195,18 +4594,11 @@ async function loadExpenses(seq) {
     return;
   }
   const myRole = (selectedMembership() || {}).role || null;
-  const listBody = { action: "list-expenses", group_id: selectedGroupId };
-  if (expenseConvertTo) listBody.convert_to = expenseConvertTo;
-  let { data, error } = await callBoardProxy(listBody).catch(() => ({ data: null, error: { message: "Board connection failed." }, status: 0 }));
-  // A convert-to choice can go stale (its currency's expenses all
-  // settled since the choice was made): the server refuses 400
-  // invalid_convert_to, so clear the choice and retry once without
-  // it rather than leaving the section in an error state.
-  if (error && error.code === "invalid_convert_to" && expenseConvertTo) {
-    expenseConvertTo = null;
-    ({ data, error } = await callBoardProxy({ action: "list-expenses", group_id: selectedGroupId }).catch(() => ({ data: null, error: { message: "Board connection failed." }, status: 0 })));
-  }
+  // Focus pass (Q6): no convert_to is ever sent — the converted view
+  // is hidden, so there is no choice to go stale.
+  const { data, error } = await callBoardProxy({ action: "list-expenses", group_id: selectedGroupId }).catch(() => ({ data: null, error: { message: "Board connection failed." }, status: 0 }));
   if (seq !== undefined && seq !== loadSeq) return;
+  lastExpensesData = data; lastExpensesError = error;
   renderExpenses(data, error, myRole, user.id);
 }
 
@@ -7803,6 +8195,9 @@ async function loadIntroductions(seq) {
 // the same window/status as a fresh answer (a new row; rows are
 // insert-only). The section renders unconditionally: my-availability
 // is NOT flag-gated (own rows only), so no client-side flag check.
+// Focus pass: keep the last my-availability payload so the home
+// "needs you" list can read it without a new network call.
+let lastMyAvailabilityData = null, lastMyAvailabilityError = null;
 async function loadMyAvailability(seq) {
   const ul = document.getElementById("list-my-availability");
   if (!ul) return;
@@ -7816,6 +8211,7 @@ async function loadMyAvailability(seq) {
   }
   const { data, error } = await callBoardProxy({ action: "my-availability", group_id: selectedGroupId }).catch(() => ({ data: null, error: { message: "Board connection failed." }, status: 0 }));
   if (seq !== undefined && seq !== loadSeq) return;
+  lastMyAvailabilityData = data; lastMyAvailabilityError = error;
   renderMyAvailability(data, error);
 }
 function renderMyAvailability(data, error) {
@@ -8566,6 +8962,7 @@ async function loadAllInner() {
     renderList("list-replies", [], "Configure Supabase to see replies.");
     renderList("list-votes", [], "Configure Supabase to see votes.");
     renderList("list-group-invites", [], "Configure Supabase to see group invites.");
+    renderHome();
     return;
   }
   const user = await currentUser();
@@ -8645,7 +9042,10 @@ async function loadAllInner() {
   // silently dropped). The normal restore below then reads it.
   if (pendingScreenSelection) { rememberScreen(user.id, pendingScreenSelection); pendingScreenSelection = null; }
   if (pendingGroupSelection) { rememberSelectedGroup(user.id, pendingGroupSelection); pendingGroupSelection = null; }
-  applyStoredScreen(user.id);
+  // Focus pass: the stored screen is NOT restored here. Boot already
+  // landed on Home, and restoring here would yank a returning user
+  // off Home on the first load. applyStoredScreen stays defined (the
+  // per-user keying is intact) but is no longer called at boot.
   // G3 fix round 2: the stored group wins, unless the user picked a
   // different group in this page session (group switches remember
   // immediately, so storage already agrees with them). A first-group
@@ -9202,6 +9602,10 @@ async function loadAllInner() {
     // pre-fill) the backup form for a proposal this user may
     // edit, hide it otherwise.
     updateBackupProposalSection(proposal);
+    // Focus pass (G7): household verdict line for the selected
+    // proposal, from the existing check action — read-only display,
+    // never a rebuild of the check.
+    refreshHouseholdVerdict();
   }
   if (proposal) {
     // G3 fix round: replies, votes, and my own vote are independent
@@ -9789,6 +10193,11 @@ async function loadAllInner() {
   // just no longer blocks this load from finishing — its renders are
   // guarded by the load sequence, so a stale one cannot overwrite a
   // newer load's Friends screen.
+  // Focus pass: home renders again now that every cache it reads —
+  // expenses, errands, availability, household and flags — has loaded.
+  // renderCatchup() already rendered it early (before those loads),
+  // so this is the refresh that fills it in.
+  renderHome();
   lastRefreshAt = new Date();
   updateBoardUpdatedAt();
   setupRealtime();
@@ -9926,6 +10335,7 @@ async function loadFriends(user, seq) {
   if (error) {
     renderList("list-friends", [], "Could not load friends.");
     renderList("list-friend-requests", [], "Could not load friend requests.");
+    renderList("list-notifications", [], "Could not load notifications.");
   } else {
     const accepted = friends.filter((f) => f.status === "accepted");
     const requests = friends.filter((f) => f.status === "pending");
@@ -11632,7 +12042,9 @@ document.getElementById("form-create-expense").addEventListener("submit", async 
   const title = document.getElementById("expense-title").value.trim();
   const payerId = document.getElementById("expense-payer").value;
   const amountRaw = document.getElementById("expense-amount").value.trim();
-  const currency = document.getElementById("expense-currency").value.trim().toUpperCase();
+  // Focus pass (Q6): expenses are SGD-only — the form carries fixed
+  // SGD, never a typed code.
+  const currency = "SGD";
   const note = document.getElementById("expense-note").value.trim();
   if (!title) { setText("create-expense-status", "An expense needs a title."); return; }
   if (title.length > 200) { setText("create-expense-status", "An expense title is 1 to 200 characters."); return; }
@@ -12746,7 +13158,60 @@ document.getElementById("board-tag-filter").addEventListener("input", renderBoar
 // not a tool — it always stays visible, between Webhooks and
 // Availability, so it is never in this list.
 const COMPOSER_TOOLS = ["create-proposal", "create-poll", "shared-lists", "expenses", "find-slots", "digest", "recurring", "tasks", "itineraries", "reminders", "holds", "short-notice", "shared-interests", "fair-effort", "household", "linked-swaps", "handovers", "help-matching", "shared-errands", "carpooling", "borrowing", "shared-things", "group-orders", "gifts", "introductions", "memories", "webhooks", "availability", "my-availability", "chat", "transcript"];
+// Focus pass (18 Nov 2026): parked tools sit behind feature flags — a
+// flag-off tool must not open, in the Board composer or from home.
+// Map is tool name -> flag key, for the parked tools plus household
+// and shared errands (core tools whose renders already enforce their
+// flag). Core/supporting tools with no render-time flag enforcement
+// (proposal, poll, expenses, find-slots, digest, recurring,
+// availability, my-availability, chat, transcript) are not gated
+// here — gating them would newly hide them with no decision behind
+// it. Server-side enforcement is untouched; this is UI gating only.
+const COMPOSER_FLAG_MAP = {
+  "shared-lists": "shared_lists",
+  "tasks": "tasks",
+  "itineraries": "trip_itineraries",
+  "reminders": "reminders",
+  "holds": "short_holds",
+  "short-notice": "short_notice",
+  "shared-interests": "shared_interests",
+  "fair-effort": "fair_effort",
+  "household": "household_limits",
+  "linked-swaps": "linked_swaps",
+  "handovers": "handovers",
+  "help-matching": "help_matching",
+  "shared-errands": "shared_errands",
+  "carpooling": "carpooling",
+  "borrowing": "borrowing",
+  "shared-things": "shared_things",
+  "group-orders": "group_orders",
+  "gifts": "gifts",
+  "introductions": "introductions",
+  "memories": "memories",
+  "webhooks": "webhooks",
+};
+function toolFlagOff(name) {
+  const flag = COMPOSER_FLAG_MAP[name];
+  if (!flag) return false;
+  return !!(loadedFlags && loadedFlags[flag] === false);
+}
+// Gate the composer buttons themselves: a flag-off tool's button is
+// disabled with the flag-off text as its title, so it can never open
+// a dead end. Unknown flags (not loaded yet) leave buttons enabled.
+function renderComposerFlagGating() {
+  for (const t of COMPOSER_TOOLS) {
+    const btn = document.getElementById("btn-composer-" + t);
+    if (!btn) continue;
+    const off = toolFlagOff(t);
+    btn.disabled = off;
+    if (off) btn.title = "Off — enable in Settings";
+    else if (btn.title === "Off — enable in Settings") btn.title = "";
+  }
+}
 function setComposerTool(name) {
+  // Flag gate (backstop to the disabled buttons): refuse to open a
+  // flag-off tool — treat it as closing whatever was open.
+  if (name && toolFlagOff(name)) name = null;
   for (const t of COMPOSER_TOOLS) {
     const el = document.getElementById("tool-" + t);
     if (el) el.classList.toggle("tool-open", t === name);
@@ -12765,6 +13230,7 @@ function setComposerTool(name) {
 for (const t of COMPOSER_TOOLS) {
   const btn = document.getElementById("btn-composer-" + t);
   if (btn) btn.addEventListener("click", () => {
+    if (toolFlagOff(t)) return;
     const el = document.getElementById("tool-" + t);
     const isOpen = el && el.classList.contains("tool-open");
     setComposerTool(isOpen ? null : t);
@@ -12780,6 +13246,33 @@ if (composerMoreBtn) composerMoreBtn.addEventListener("click", () => {
 document.getElementById("catchup-group-filter").addEventListener("change", (e) => {
   catchupFilter = e.target.value || "all";
   renderCatchup();
+});
+
+// Home launchers (focus pass): the home composer is a launcher, not a
+// second copy of the forms — it shows the Board and opens the tool
+// there, so dirty-form protection never forks.
+for (const [id, tool] of [
+  ["btn-home-create-proposal", "create-proposal"],
+  ["btn-home-create-poll", "create-poll"],
+  ["btn-home-expenses", "expenses"],
+  ["btn-home-find-slots", "find-slots"],
+  ["btn-home-household", "household"],
+]) {
+  const b = document.getElementById(id);
+  if (b) b.addEventListener("click", () => openBoardTool(tool));
+}
+// Home "More": collapsed by default, same pattern as the composer
+// More — one toggle, aria-expanded, list hidden until opened.
+// Focus pass (G6): "Find a time first" in the propose form opens the
+// slot finder — the form itself is untouched.
+const proposalFindSlotsBtn = document.getElementById("btn-proposal-find-slots");
+if (proposalFindSlotsBtn) proposalFindSlotsBtn.addEventListener("click", () => setComposerTool("find-slots"));
+const homeMoreBtn = document.getElementById("btn-home-more");
+if (homeMoreBtn) homeMoreBtn.addEventListener("click", () => {
+  const list = document.getElementById("list-home-more");
+  if (!list) return;
+  list.hidden = !list.hidden;
+  homeMoreBtn.setAttribute("aria-expanded", String(!list.hidden));
 });
 
 // --- Proposal templates (feature 6a): prefill only, never submit ---
@@ -12893,8 +13386,15 @@ async function boot() {
   // signed-in user id is stored alongside it, so this never shows
   // another user's screen as data — only which tab was open.
   {
+    // Focus pass (18 Nov 2026): a fresh boot always lands on Home.
+    // The per-user stored-screen keying (rememberScreen /
+    // restoreScreen / applyStoredScreen) stays in place — nav taps
+    // still persist the screen — but boot no longer restores a
+    // stored screen, so a returning user lands on Home too. Landing
+    // here, synchronously before auth settles, keeps the no-flash
+    // gate: the first paint is already Home.
+    showScreen("catchup");
     const lastUser = restoreLastUser();
-    if (lastUser) applyStoredScreen(lastUser);
     // Theme: apply the stored choice (per user, else the shared
     // key) before the first load renders, so the page never flashes
     // the wrong theme.
@@ -12921,7 +13421,9 @@ async function boot() {
       if (session && session.user) {
         cachedSessionUser = session.user;
         rememberLastUser(session.user.id);
-        applyStoredScreen(session.user.id);
+        // Focus pass: boot already landed on Home above — the stored
+        // screen is not restored on sign-in either, or it would yank
+        // the user off Home the moment the session settles.
         // The per-user theme may differ from the shared key (another
         // account on this browser) — apply it now the user is known.
         applyTheme(readTheme(session.user.id));

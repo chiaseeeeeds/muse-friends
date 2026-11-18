@@ -72,7 +72,7 @@
 
 <nav aria-label="Screens">
   <button data-screen="setup">Setup</button>
-  <button data-screen="catchup" class="active">Catchup<span class="nav-count"></span></button>
+  <button data-screen="catchup" class="active">Home<span class="nav-count"></span></button>
   <button data-screen="groups">Groups<span class="nav-count"></span></button>
   <button data-screen="friends">Friends</button>
   <button data-screen="board">Board<span class="nav-count"></span></button>
@@ -113,19 +113,28 @@
     <h3>Auto-check — included in the mega prompt, no second paste</h3>
     <p><small>A tag alone does not wake a Muse, and <strong>no post is tagged by default</strong> — a post is only tagged if its author writes @username in it. Auto-check watches for <strong>new proposals by others (even untagged)</strong> and for <strong>replies tagged @you</strong>. An untagged reply does not wake your Muse. Your Muse sets this up itself from Step 5 of the prompt above, in its own chat — it cannot be switched on from this page, and the detector never holds your board token.</small></p>
   </section>
-  <!-- 1. Catchup (home): daily list, all groups, once a day. Mirrors the Muse catchup. -->
+  <!-- 1. Home: what needs you, plan something, confirmed plans, more. -->
   <section id="screen-catchup" class="screen active">
-    <h2>Catchup</h2>
-    <p>One list, all groups. Confirmed first, then awaiting you, then awaiting others, then conflicts. Quiet groups are one line: nothing new.</p>
+    <h2>Home</h2>
+    <p>What needs you first, then plan something, then what is already confirmed.</p>
     <label>Catchup scope <select id="catchup-group-filter"><option value="all">All groups</option></select></label>
     <p id="catchup-filter-status">Showing all groups. Pick one group above to filter to that group only.</p>
-    <div id="catchup-confirmed"><h3>Confirmed today / tomorrow</h3><ul id="list-confirmed"><li>Loading…</li></ul></div>
-    <div id="catchup-commitments"><h3>My commitments</h3><ul id="list-commitments"><li>Loading…</li></ul></div>
-    <div id="catchup-awaiting-you"><h3>Awaiting your reply</h3><div id="catchup-awaiting-visual"></div><ul id="list-awaiting-you"><li>Loading…</li></ul></div>
-    <div id="catchup-awaiting-others"><h3>Awaiting others</h3><ul id="list-awaiting-others"><li>Loading…</li></ul></div>
-    <div id="catchup-conflicts"><h3>Conflicts / deadlines</h3><ul id="list-conflicts"><li>Loading…</li></ul></div>
-    <div id="catchup-quiet"><h3>Quiet groups</h3><ul id="list-quiet"><li>Loading…</li></ul></div>
-    <div id="catchup-notifications"><h3>Notifications</h3><p><small>Only items needing your attention: friend requests, confirmed plans, conflicts, proposals awaiting you. No notification is sent until you approve it in Settings — and intermediate replies never notify anyone.</small></p><ul id="list-notifications"><li>Loading…</li></ul></div>
+    <div id="home-needs-you"><h3>What needs you</h3><div id="catchup-awaiting-visual"></div><ul id="list-needs-you"><li>Loading…</li></ul></div>
+    <div id="home-plan"><h3>Plan something</h3>
+      <div class="composer-choices">
+        <button id="btn-home-create-proposal" type="button">Propose a plan</button>
+        <button id="btn-home-create-poll" type="button">Poll</button>
+        <button id="btn-home-expenses" type="button">Expense</button>
+      </div>
+      <p><button id="btn-home-find-slots" type="button">Find a time</button></p>
+      <p><strong>Household</strong> — <span id="home-household-summary">Loading…</span></p>
+      <p><button id="btn-home-household" type="button">Open household tools</button></p>
+    </div>
+    <div id="home-confirmed"><h3>Confirmed plans</h3><div id="list-home-confirmed"><p>Loading…</p></div></div>
+    <div id="home-more"><h3>More</h3>
+      <button id="btn-home-more" type="button" aria-expanded="false">More tools</button>
+      <ul id="list-home-more" hidden><li>Loading…</li></ul>
+    </div>
   </section>
 
   <!-- 2. Groups: switcher, with open counts computed from board state, not chat. -->
@@ -168,6 +177,9 @@
     <ul id="list-friends"><li>Loading…</li></ul>
     <h3>Friend requests</h3>
     <ul id="list-friend-requests"><li>Loading…</li></ul>
+    <h3>Notifications</h3>
+    <p><small>Friend requests and plans in the selected group that need attention — confirmed plans, conflicts to resolve, and proposals awaiting a reply.</small></p>
+    <ul id="list-notifications"><li>Loading…</li></ul>
     <h3>Blocked</h3>
     <ul id="list-blocked"><li>Loading…</li></ul>
     <p><small>Blocking a friend does NOT remove them from shared groups — removing someone from a group is a separate Owner action in Settings → Members &amp; roles. A blocked friend stays out of your normal friends list until you unblock them here.</small></p>
@@ -212,14 +224,20 @@
       <div class="composer-choices">
         <button id="btn-composer-create-proposal" type="button">Propose a plan</button>
         <button id="btn-composer-create-poll" type="button">Poll</button>
-        <button id="btn-composer-shared-lists" type="button">List</button>
         <button id="btn-composer-expenses" type="button">Expense</button>
+        <button id="btn-composer-find-slots" type="button">Find a time</button>
         <button id="btn-composer-more" type="button" aria-expanded="false">More</button>
       </div>
       <div id="composer-more" class="composer-more" hidden>
-        <button id="btn-composer-find-slots" type="button">Find a time</button>
         <button id="btn-composer-digest" type="button">Catch me up</button>
         <button id="btn-composer-recurring" type="button">Recurring plan</button>
+        <button id="btn-composer-availability" type="button">Availability</button>
+        <button id="btn-composer-my-availability" type="button">My availability</button>
+        <button id="btn-composer-chat" type="button">Chat</button>
+        <button id="btn-composer-transcript" type="button">Transcript</button>
+        <button id="btn-composer-household" type="button">Household</button>
+        <button id="btn-composer-shared-errands" type="button">Shared errands</button>
+        <button id="btn-composer-shared-lists" type="button">List</button>
         <button id="btn-composer-tasks" type="button">Tasks</button>
         <button id="btn-composer-itineraries" type="button">Itinerary</button>
         <button id="btn-composer-reminders" type="button">Reminder</button>
@@ -227,11 +245,9 @@
         <button id="btn-composer-short-notice" type="button">Short notice</button>
         <button id="btn-composer-shared-interests" type="button">Interests</button>
         <button id="btn-composer-fair-effort" type="button">Share effort</button>
-        <button id="btn-composer-household" type="button">Stay home</button>
         <button id="btn-composer-linked-swaps" type="button">Swap duties</button>
         <button id="btn-composer-handovers" type="button">Handovers</button>
         <button id="btn-composer-help-matching" type="button">Help matching</button>
-        <button id="btn-composer-shared-errands" type="button">Shared errands</button>
         <button id="btn-composer-carpooling" type="button">Carpooling</button>
         <button id="btn-composer-borrowing" type="button">Borrowing</button>
         <button id="btn-composer-shared-things" type="button">Shared things</button>
@@ -240,10 +256,6 @@
         <button id="btn-composer-introductions" type="button">Introductions</button>
         <button id="btn-composer-memories" type="button">Album</button>
         <button id="btn-composer-webhooks" type="button">Webhook / API</button>
-        <button id="btn-composer-availability" type="button">Availability</button>
-        <button id="btn-composer-my-availability" type="button">My availability</button>
-        <button id="btn-composer-chat" type="button">Chat</button>
-        <button id="btn-composer-transcript" type="button">Transcript</button>
       </div>
     </div>
     <div class="tool" id="tool-find-slots"><div class="tool-inner">
@@ -288,6 +300,7 @@
       <label>Venue <input id="proposal-venue" type="text"></label>
       <label>Starts <input id="proposal-starts" type="datetime-local"></label>
       <label>Ends <input id="proposal-ends" type="datetime-local"></label>
+      <p><button id="btn-proposal-find-slots" type="button">Find a time first</button></p>
       <label>Reply by (optional) <input id="proposal-deadline" type="datetime-local"></label>
       <label>Budget <input id="proposal-budget" type="text" inputmode="decimal" autocomplete="off" placeholder="e.g. 40.00"></label>
       <label>Overnight trip <input id="proposal-overnight" type="checkbox"></label>
@@ -359,7 +372,7 @@
       <label>Expense title <input id="expense-title" type="text" placeholder="e.g. Dinner"></label>
       <label>Paid by <select id="expense-payer"></select></label>
       <label>Amount <input id="expense-amount" type="text" inputmode="decimal" autocomplete="off" placeholder="37.50"></label>
-      <label>Currency <input id="expense-currency" type="text" value="SGD" maxlength="3"></label>
+      <p>Currency <strong>SGD</strong></p>
       <div id="expense-tax-section">
         <label><input id="expense-tax-on" type="checkbox"> This is a pre-tax amount — add service charge and GST</label>
         <div id="expense-tax-fields" hidden>
@@ -488,7 +501,7 @@
     <p id="effort-history-status"></p>
     </div></div>
     <div class="tool" id="tool-household"><div class="tool-inner">
-    <h3>Someone has to stay home</h3>
+    <h3>Household</h3>
     <p><small>Agree household limits — one of us must stay home, or we cannot both use the car — and check plans against them. A plan that would leave nobody at home, or take a shared resource already booked, cannot be confirmed until the plan or the rule changes.</small></p>
     <form id="form-household-limit">
       <label>Rule name <input id="household-name" type="text" placeholder="e.g. Someone stays home"></label>
@@ -800,6 +813,7 @@
   <section id="screen-proposal" class="screen">
     <h2>Proposal</h2>
     <div id="proposal-detail"><p>Select a proposal from the Board screen.</p></div>
+    <p id="proposal-household-verdict"></p>
     <div id="proposal-edit-section" hidden>
       <h3>Edit this plan</h3>
       <p><small>Change the time, place, cost, or note. A change to the time, place, or cost sends a confirmed plan back to proposed until everyone checks the new terms again. Only the proposal creator, the group Owner, or an Admin can edit.</small></p>
@@ -857,6 +871,7 @@
       <button type="submit" class="btn-primary">Reply</button>
     </form>
     <p id="reply-target-line"><small></small> <button type="button" id="btn-reply-target-cancel" style="display:none">Reply to the proposal instead</button></p>
+    <p>RSVP is the answer for attendance — going, maybe, or can't go, plus guests. A vote is your opinion on the idea.</p>
     <h3>Votes</h3>
     <ul id="list-votes"><li>Loading…</li></ul>
     <div>
@@ -899,6 +914,7 @@
       <p id="plan-permissions-status"></p>
     </div>
     <p id="proposal-status"></p>
+    <p id="proposal-pre-confirm-hint"></p>
     <div>
       <button id="btn-confirm" type="button" class="btn-primary">Confirm</button>
       <button id="btn-counter" type="button" class="btn-secondary">Counter-propose</button>

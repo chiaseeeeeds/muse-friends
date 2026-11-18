@@ -389,3 +389,38 @@ p.state-label { margin: 8px 0 0; }
   * { scroll-behavior: auto !important; }
   .plan-card.just-confirmed, .tool { animation: none !important; transition: none !important; }
 }
+/* Home (focus pass, 18 Nov 2026): needs-you rows and More rows are
+   full-width tappable rows, like board rows. No new colours. */
+#list-needs-you, #list-home-more { list-style: none; padding-left: 0; }
+#list-needs-you li, #list-home-more li { margin-bottom: 8px; }
+/* Only the row's own button is full-width: the errand row's Accept /
+   Decline buttons are secondary actions inside their row, so they
+   stay small and inline next to the text. */
+#list-needs-you li > button:first-child, #list-home-more li button {
+  width: 100%; text-align: left; min-height: 44px;
+}
+/* Home "Find a time" is a small link, not a button. */
+#btn-home-find-slots {
+  background: none; border: none; padding: 0; min-height: 0;
+  color: var(--accent); text-decoration: underline; font-weight: 500;
+}
+#btn-home-find-slots:hover { background: none; color: var(--accent-dark); }
+/* Propose form "Find a time first" is a small link, like Home's. */
+#btn-proposal-find-slots {
+  background: none; border: none; padding: 0; min-height: 0;
+  color: var(--accent); text-decoration: underline; font-weight: 500;
+}
+#btn-proposal-find-slots:hover { background: none; color: var(--accent-dark); }
+/* Receipt line on a home confirmed card: quiet cream meta, like the
+   status line it follows. */
+.plan-card .plan-receipt {
+  margin: 8px 0 0; padding-top: 8px; border-top: 1px solid rgba(253, 251, 247, 0.25);
+  font-size: 0.9rem; color: var(--brand-meta);
+}
+/* "Later" group inside Confirmed plans. */
+#list-home-confirmed h4 {
+  font-size: 0.95rem; font-weight: 600; color: var(--muted);
+  margin: 16px 0 4px;
+}
+/* Home More toggle: same flat press as the composer buttons. */
+#btn-home-more:active { transform: scale(0.98); }
