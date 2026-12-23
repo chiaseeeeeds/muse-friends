@@ -1,14 +1,37 @@
-/* Muse Friends app — calm, exact, a little warm. Paper and quiet
-   rooms: warm neutrals, one deep-green accent. IBM Plex ships here
-   (self-hosted woff2, no CDN): Plex Sans for the interface, Plex
-   Mono for times, counts and the transcript.
-   Visual overhaul, 6 Nov 2026: real desktop shell (left rail +
-   fluid content), board + proposal side by side on wide screens,
-   confirmed plans as real cards, quiet buttons, dark mode.
-   Redesign, 7 Nov 2026 (icon A language): deep-green header band,
-   green confirmed-plan cards, the A icon as the brand mark, radii
-   16/12. The brand green is the same in both themes.
-   Credit: unslop by Damir Sokolovsky (@heydamir), CC BY 4.0. */
+/* Hallmark · shape: app screen · genre: playful · theme: brand (by request) · redesign: full · scope: app
+ * nav: quiet strip with the A mark, left rail 232px at 1024px and up, pill row under the header below · footer: kept, hairline rule, one line · signature: the deep-green header band, the one bright moment · states: default, hover, focus-visible, active, disabled
+ * axes: light / grotesk-sans / chromatic-green · posture: restrained · contrast: pass · v2.0.0 */
+/* Hallmark · pre-emit critique: P4 H4 E4 S3 R4 V4 · weakest: S, shared chrome is generic by nature; led with the kept brand band and the A mark as the one specific moment */
+/* Hallmark · reworded "Start at the landing page — it explains Muse Friends and the beta waitlist." to "Start at the landing page, which explains Muse Friends and the beta waitlist." · 19 names the dash */
+/* Hallmark · waive 23 · posture: restrained declared in the stamp, the green band is a declared brand surface · the header band is the brand surface from design.md, not accent sprawl; the accent itself marks only primary actions and the current screen */
+/* Hallmark · answered F7 · the selectors share one container recipe because the locked system defines a single quiet card box; roles vary by content, not by box */
+/* Hallmark · reworded "This is an independent, external service that each person's own agent can use — it is not a Muse Connector and it is not an official Muse integration." to "This is an independent, external service that each person’s own agent can use. It is not a Muse Connector and it is not an official Muse integration." · 19 names the dash, F1 names the quote */
+/* Hallmark · reworded straight apostrophes to typographic ones in the welcome, mega-prompt note, token note and footer · F1 names the quotes */
+/* Hallmark · reworded the auth note dash to a full stop: "behind the scenes — a recovery email" to "behind the scenes. A recovery email" · 19 names the dash */
+/* Hallmark · reworded the recovery-email note dash to a full stop: "right away — otherwise" to "right away. Otherwise" · 19 names the dash */
+/* Hallmark · reworded the board-token note dash to a full stop: "shown once — copy it" to "shown once. Copy it" · 19 names the dash */
+/* Hallmark · reworded the token note dash to a full stop: "never a group chat — the token" to "never a group chat. The token" · 19 names the dash */
+/* Hallmark · reworded the platform-invite note dash to a full stop: "as a platform invite — you do not need both" to "as a platform invite. You do not need both." · 19 names the dash */
+/* Hallmark · reworded the notifications note dash to a full stop: "in V1 — your Muse" to "in V1. Your Muse" · 19 names the dash */
+/* Hallmark · reworded the household summary separator from middle dots to commas · 63 names the dot-joined meta string */
+/* Hallmark · status lines take full width, not the 65ch prose cap · finish review: the Loading box read as a broken field at half width */
+/* Hallmark · reworded "Platform invite code, or a group invite token" placeholder to "Invite code or group token" · placeholder truncated at 390px */
+/* Hallmark · moved nav before #auth in the DOM · on phones the pill row sat below the sign-in form; the desktop grid areas are unchanged, so the left rail is unaffected */
+/* Hallmark · reworded "Friends are people you have mutually accepted — not a directory, not auto-added." to "Friends are people you have mutually accepted, not a directory, not auto-added." · 19 names the dash */
+/* Hallmark · reworded 3 more dashes in Friends copy (Notifications note, Blocked note, group-with-friends note) to a colon or full stop · 19 names the dash */
+/* Hallmark · reworded "Create group with selected friends" to "Create group" · 49 names the long label */
+/* Hallmark · reworded "RSVP is the answer for attendance — going, maybe, or can't go, plus guests." to "RSVP is the answer for attendance: going, maybe, or can’t go, plus guests." · 19 names the dash, F1 names the quote */
+/* Hallmark · reworded 6 more dashes in Proposal copy (backup note, slot-count note, "Condition sorted", minimum attendance, permissions note, spend-cap placeholder) to a stop, colon or comma · 19 names the dash */
+/* Hallmark · reworded the confirm note's two dashes to full stops and "[Counter-proposal]" to “[Counter-proposal]” · 19 names the dash, F1 names the quotes */
+/* Hallmark · reworded "Setup — connect your Muse" to "Connect your Muse" · 19 names the dash */
+/* Hallmark · reworded "Auto-check — included in the mega prompt, no second paste" to "Auto-check needs no second paste" · 19 names the dash */
+/* Hallmark · reworded "Transcript — who said what" to "Transcript: who said what" · 19 names the dash */
+/* Hallmark · reworded the welcome paragraph to one line plus a link to the landing page · 58 names the explainer */
+/* Hallmark · dropped "Do these once, in order. After this, your Muse does the scheduling — this page is only for setup, managing people and privacy, and checking the board." · 69 names the echo of the welcome line */
+/* Hallmark · reworded all five steps to one line each, no dashes · 19 names the dashes; every invite-only fact kept once, next to its step */
+/* Hallmark · reworded "Save my permissions for this plan" to "Save permissions" · 49 names the long label */
+@import url("./tokens.css");
+@import url("./base.css");
 @font-face {
   font-family: "IBM Plex Sans";
   font-style: normal;
@@ -30,160 +53,154 @@
   font-display: swap;
   src: url("../fonts/ibm-plex-mono-500.woff2") format("woff2");
 }
-:root {
-  color-scheme: light;
-  --paper: #f7f5f1; --card: #fdfbf7; --ink: #1f1b16; --secondary: #5e554a; --muted: #6b645a;
-  --line: #e6e0d6; --accent: #2f5d50; --accent-dark: #265046; --accent-soft: #e6efeb;
-  --raised: #f4efe8;
-  --warn: #8a2b2b; --warn-soft: #f9e8e8; --radius: 16px;
-  /* Brand (icon A): the deep green is the brand surface in both themes —
-     the header band and the confirmed-plan card. Cream on green. */
-  --brand: #2f5d50; --brand-dark: #265046; --brand-ink: #fdfbf7; --brand-meta: #cfe3d8;
-  --ease: cubic-bezier(0.22, 1, 0.36, 1);
-  --sans: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
-}
-/* Fix pass: a manual theme override. [data-theme="dark"] wins over
-   the OS setting; [data-theme="light"] wins over a dark OS; with no
-   data-theme attribute the OS setting decides — the media query
-   below only applies when no override is set, so an explicit choice
-   is never undone by the device. */
-:root[data-theme="dark"] {
-  color-scheme: dark;
-  --paper: #1d1a16; --card: #262119; --ink: #ece7dd; --secondary: #b3a996; --muted: #968d7f;
-  --line: #3a332a; --accent: #82b3a2; --accent-dark: #6da08e; --accent-soft: #22352d;
-  --raised: #2e2822;
-  --warn: #e08a8a; --warn-soft: #3a2222;
-  /* Brand stays deep green in dark mode too — sage is the accent, green is the brand. */
-  --brand: #2f5d50; --brand-dark: #265046; --brand-ink: #ece7dd; --brand-meta: #a8c8b8;
-}
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme]) {
-    color-scheme: dark;
-    --paper: #1d1a16; --card: #262119; --ink: #ece7dd; --secondary: #b3a996; --muted: #968d7f;
-    --line: #3a332a; --accent: #82b3a2; --accent-dark: #6da08e; --accent-soft: #22352d;
-    --raised: #2e2822;
-    --warn: #e08a8a; --warn-soft: #3a2222;
-    --brand: #2f5d50; --brand-dark: #265046; --brand-ink: #ece7dd; --brand-meta: #a8c8b8;
-  }
-}
-* { box-sizing: border-box; }
+/* Shared chrome: the tokens are the source of truth (tokens.css),
+   base.css carries the Floor (overflow clip, focus ring, type).
+   This file holds the app shell and the shared control system only;
+   per-screen rules live in the delimited blocks at the end. */
+html, body { overflow-x: clip; }
 html { -webkit-text-size-adjust: 100%; }
 body {
   font-family: var(--sans);
-  margin: 0 auto; max-width: 760px; padding: 0 16px 48px;
+  margin: 0 auto; max-width: 760px; padding: 0 var(--space-md) 48px;
   line-height: 1.6; color: var(--ink); background: var(--paper);
 }
+/* Three weights only, display and body together (400, 500, 600):
+   bold falls back to 600, never 700. */
+b, strong { font-weight: 600; }
 /* Header is the brand band (icon A): deep green, cream mark and name, the
    one bright moment at the top of every screen. The note and the notice
    sit inside the band on darker green, cream text. */
 header {
   background: var(--brand); color: var(--brand-ink);
-  border-radius: 20px; padding: 20px 24px; margin: 16px 0;
+  border-radius: 20px; padding: 20px var(--space-lg); margin: var(--space-md) 0;
 }
-.brand { display: flex; align-items: center; gap: 16px; }
+.brand { display: flex; align-items: center; gap: var(--space-md); }
 .brand img { width: 56px; height: 56px; border-radius: 14px; flex: 0 0 auto; }
-header h1 { margin: 0; font-size: 1.7rem; font-weight: 500; letter-spacing: 0; color: var(--brand-ink); }
-.app-note { color: var(--brand-meta); font-size: 0.9rem; margin: 12px 0; }
+header h1 { margin: 0; font-size: 1.7rem; font-weight: 500; letter-spacing: 0; color: var(--brand-ink); text-wrap: balance; }
+.app-note { color: var(--brand-meta); font-size: 0.9rem; margin: var(--space-sm) 0; }
 .app-note a { color: var(--brand-ink); }
 header .notice {
   background: var(--brand-dark); border-color: var(--brand-dark);
   color: var(--brand-ink);
 }
-header .notice.warn { background: #7a2e2e; border-color: #7a2e2e; color: #fdfbf7; }
+header .notice.warn { background: var(--color-warn-deep); border-color: var(--color-warn-deep); color: var(--brand-ink); }
 /* Welcome mark: the A icon large, centred, at the top of Setup. */
 .welcome-mark {
   display: block; width: 96px; height: 96px; border-radius: 22px;
-  margin: 4px auto 16px;
+  margin: var(--space-2xs) auto var(--space-md);
 }
 .notice {
   font-size: 0.88rem; color: var(--muted); background: var(--card);
-  border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 16px;
+  border: 1px solid var(--line); border-radius: var(--radius); padding: var(--space-sm) var(--space-md);
 }
 .notice.warn { border-color: var(--warn); color: var(--warn); background: var(--warn-soft); }
-h2 { font-size: 1.35rem; font-weight: 600; letter-spacing: -0.01em; margin: 24px 0 8px; }
-h3 { font-size: 1.05rem; font-weight: 600; letter-spacing: -0.01em; margin: 20px 0 4px; }
-/* Nav: one row that wraps on a phone, so all seven screens are
-   visible without a sideways scroll. On a wide screen it becomes
-   the left rail (see the grid below). */
+h2 { font-size: 1.35rem; font-weight: 600; letter-spacing: -0.01em; margin: var(--space-lg) 0 var(--space-xs); text-wrap: balance; }
+h3 { font-size: 1.05rem; font-weight: 600; letter-spacing: -0.01em; margin: 20px 0 var(--space-2xs); text-wrap: balance; }
+/* Nav: one quiet strip, not seven identical pills. Text buttons on the
+   paper, the A mark at the head; the current screen is a soft green
+   wash with green text. On a wide screen it becomes the left rail
+   (see the grid below). Counts stay small mono numerals. */
 nav {
-  display: flex; flex-wrap: wrap; gap: 8px;
-  padding: 8px 0; margin: 8px 0 16px;
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-xs);
+  padding: var(--space-xs) 0; margin: var(--space-xs) 0 var(--space-md);
   border-bottom: 1px solid var(--line);
 }
+.nav-mark { width: 32px; height: 32px; flex: 0 0 auto; }
 nav button {
-  flex: 0 0 auto; min-height: 44px; padding: 8px 16px; border-radius: 12px;
-  border: 1px solid var(--line); background: var(--card); color: var(--ink); font-size: 0.95rem;
-  transition: background-color 150ms var(--ease), border-color 150ms var(--ease), color 150ms var(--ease);
+  flex: 0 0 auto; min-height: 40px; padding: var(--space-xs) var(--space-sm);
+  border: 1px solid transparent; border-radius: 12px;
+  background: transparent; color: var(--ink); font-size: 0.95rem; white-space: nowrap;
+  transition: background-color 150ms var(--ease), color 150ms var(--ease);
 }
-nav button.active { background: var(--accent); color: var(--paper); border-color: var(--accent); font-weight: 600; }
+nav button:hover { background: var(--raised); }
+nav button.active { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+nav button:disabled { background: var(--raised); color: var(--color-ink-2); cursor: not-allowed; }
 nav button .nav-count {
-  font-family: var(--mono); font-size: 0.8rem; color: var(--muted); margin-left: 6px;
+  font-family: var(--mono); font-size: 0.8rem; color: var(--muted); margin-left: var(--space-xs);
 }
-nav button.active .nav-count { color: var(--paper); opacity: 0.8; }
+nav button.active .nav-count { color: var(--accent); }
 .screen { display: none; }
 .screen.active { display: block; }
-section > .card, .welcome {
+section > .card, .welcome, #auth {
   background: var(--card); border: 1px solid var(--line);
-  border-radius: var(--radius); padding: 20px 24px; margin: 16px 0;
+  border-radius: var(--radius); padding: 20px var(--space-lg); margin: var(--space-md) 0;
+  color: var(--color-ink);
 }
 ul { padding-left: 20px; }
-li { margin-bottom: 8px; }
-label { display: block; margin: 8px 0; font-weight: 500; }
-input, select {
-  display: block; width: 100%; min-height: 44px; margin-top: 4px;
-  padding: 8px 12px; font: inherit; color: var(--ink);
-  border: 1px solid var(--line); border-radius: 12px; background: var(--card);
+li { margin-bottom: var(--space-xs); }
+label { display: block; margin: var(--space-xs) 0; font-weight: 500; }
+/* Fields: the edge is the muted token (3:1 against what surrounds it),
+   the fill a step off the card surface. Border width never shifts
+   between states; focus is an outline, never a border change. */
+input, select, textarea {
+  display: block; width: 100%; min-height: 40px; margin-top: var(--space-2xs);
+  padding: var(--space-xs) var(--space-sm); font: inherit; color: var(--ink);
+  border: 1px solid var(--color-muted); border-radius: 12px; background: var(--color-paper);
 }
-input[type="checkbox"] { display: inline-block; width: auto; min-height: auto; margin: 0 8px 0 0; vertical-align: middle; }
+input[type="checkbox"] { display: inline-block; width: auto; min-height: auto; margin: 0 var(--space-xs) 0 0; vertical-align: middle; }
 input[type="time"] { display: inline-block; width: auto; }
-/* Buttons are quiet by default — card surface, hairline border.
+input:disabled, select:disabled, textarea:disabled {
+  background: var(--raised); color: var(--color-ink-2); cursor: not-allowed;
+}
+/* Buttons are quiet by default: card surface, hairline border.
    The accent marks the one primary action per screen (.btn-primary),
-   nothing else. */
+   nothing else. Controls stand 40px (44px on coarse pointers);
+   the text-link buttons below keep a 44px hit target. */
 button { cursor: pointer; font: inherit; }
 button:not(nav button):not([data-setup-step]) {
-  min-height: 44px; padding: 8px 16px; border-radius: 12px;
+  min-height: 40px; padding: var(--space-xs) var(--space-md); border-radius: 12px;
   border: 1px solid var(--line); background: var(--card); color: var(--ink); font-weight: 500;
   transition: background-color 150ms var(--ease), border-color 150ms var(--ease), color 150ms var(--ease);
 }
 button:not(nav button):not([data-setup-step]):hover { background: var(--raised); }
-button:not(nav button):not([data-setup-step]):disabled { opacity: 0.55; cursor: default; }
-button.btn-primary {
+button:not(nav button):not([data-setup-step]):disabled {
+  background: var(--raised); color: var(--color-ink-2); border-color: var(--line); cursor: not-allowed;
+}
+/* The variant outranks the quiet default: same base selector plus the
+   class, so the green fill wins while the sizing still comes from above. */
+button:not(nav button):not([data-setup-step]).btn-primary {
   background: var(--accent); color: var(--paper); border-color: var(--accent);
 }
-button.btn-primary:hover { background: var(--accent-dark); border-color: var(--accent-dark); }
-/* .btn-secondary is kept for callers that already use it — it is
+button:not(nav button):not([data-setup-step]).btn-primary:hover { background: var(--accent-dark); border-color: var(--accent-dark); }
+/* .btn-secondary is kept for callers that already use it: it is
    the same quiet surface as the default button now. */
 button.btn-secondary {
   background: var(--card); color: var(--ink); border: 1px solid var(--line);
 }
 button.btn-secondary:hover { background: var(--raised); border-color: var(--line); }
-button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible {
-  outline: 3px solid var(--accent); outline-offset: 2px;
-}
+/* Focus is a ring at 3:1 against the surface it is drawn over, instant.
+   On the green band the ring is cream, not ink. */
+:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+header :focus-visible, .plan-card :focus-visible { outline-color: var(--brand-ink); }
 a { color: var(--accent); }
 a:hover { color: var(--accent-dark); }
 /* Status lines: quiet card surface, never coloured as success or
-   error — app.js sets text only, so the style must not claim a
+   error. app.js sets text only, so the style must not claim a
    meaning the text does not carry. */
 [id$="-status"], #setup-next {
   background: var(--card); border: 1px solid var(--line);
-  border-radius: 8px; padding: 10px 12px; color: var(--ink); font-size: 0.9rem;
+  border-radius: 8px; padding: var(--space-sm) var(--space-sm); color: var(--ink); font-size: 0.9rem;
+  max-width: none;
 }
 [id$="-status"]:empty { display: none; }
+/* Status lines are UI boxes, not prose: the base 65ch cap on
+   class-less paragraphs (p:not([class]), 0,1,1) outranks the bare
+   attribute selector above, so this type-qualified rule restores
+   full width. The select#avail-status keeps the box rule above. */
+p[id$="-status"] { max-width: none; }
 /* G3 live lines: quiet meta text, no box at all. They say the board
    is alive; they are not a status to act on. */
 #board-live-status, #board-updated-at {
-  background: none; border: none; padding: 4px 0; margin: 0;
+  background: none; border: none; padding: var(--space-2xs) 0; margin: 0;
   color: var(--muted); font-size: 0.85rem; font-family: var(--mono);
 }
 /* Setup progress: five tappable steps, wrapping gracefully on a phone. */
 .setup-progress {
-  list-style: none; padding: 0; margin: 16px 0; display: flex; flex-wrap: wrap; gap: 8px;
+  list-style: none; padding: 0; margin: var(--space-md) 0; display: flex; flex-wrap: wrap; gap: var(--space-xs);
 }
 .setup-progress li { margin: 0; }
 .setup-progress button[data-setup-step] {
-  min-height: 44px; padding: 8px 12px; border-radius: 12px;
+  min-height: 40px; padding: var(--space-xs) var(--space-sm); border-radius: 12px;
   border: 1px solid var(--line); background: var(--card); color: var(--ink); font-size: 0.9rem;
   transition: background-color 150ms var(--ease), border-color 150ms var(--ease), color 150ms var(--ease);
 }
@@ -192,48 +209,48 @@ a:hover { color: var(--accent-dark); }
 }
 /* The transcript is the signature moment: the board as plain text,
    identical to what each Muse reads. Mono type, generous padding,
-   one quiet accent rule on the left — nothing else competes with it. */
+   a hairline all round. Nothing else competes with it. */
 pre {
   white-space: pre-wrap; word-break: break-word; background: var(--card);
-  border: 1px solid var(--line); border-left: 3px solid var(--accent);
-  border-radius: var(--radius); padding: 16px 20px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius); padding: var(--space-md) 20px;
   max-height: 60vh; overflow: auto; font-size: 0.9rem;
-  font-family: var(--mono); line-height: 1.7;
+  font-family: var(--mono); line-height: 1.7; color: var(--color-ink);
 }
 /* Board filters: one row that wraps, so the controls sit beside
    each other on a wide screen instead of stacking four full-width
    inputs before any post is visible. */
-.filters { display: flex; flex-wrap: wrap; gap: 12px; margin: 8px 0; }
+.filters { display: flex; flex-wrap: wrap; gap: var(--space-sm); margin: var(--space-xs) 0; }
 .filters label { flex: 1 1 180px; margin: 0; }
 /* A confirmed plan is one real card, not a list line: title, when
-   and where, who said yes — the proof the board is for. It is the
+   and where, who said yes, the proof the board is for. It is the
    second bright moment (icon A language): deep green card, cream
    text, so a confirmed plan reads at a glance on a quiet board. */
 .plan-card {
   background: var(--brand); color: var(--brand-ink); border: 1px solid var(--brand);
-  border-radius: var(--radius); padding: 20px 24px; margin: 12px 0;
+  border-radius: var(--radius); padding: 20px var(--space-lg); margin: var(--space-sm) 0;
 }
 .plan-card h3 {
-  margin: 0 0 4px; font-size: 1.35rem; font-weight: 600; letter-spacing: -0.01em; color: var(--brand-ink);
+  margin: 0 0 var(--space-2xs); font-size: 1.35rem; font-weight: 600; letter-spacing: -0.01em; color: var(--brand-ink); text-wrap: balance;
 }
 .plan-card .plan-when {
   font-family: var(--mono); font-size: 0.9rem; color: var(--brand-meta);
-  margin: 0 0 4px;
+  margin: 0 0 var(--space-2xs);
 }
-.plan-card .plan-venue { margin: 0 0 8px; color: var(--brand-meta); }
-.plan-card .plan-attendees { margin: 0 0 8px; color: var(--brand-meta); font-size: 0.9rem; }
+.plan-card .plan-venue { margin: 0 0 var(--space-xs); color: var(--brand-meta); }
+.plan-card .plan-attendees { margin: 0 0 var(--space-xs); color: var(--brand-meta); font-size: 0.9rem; }
 .plan-card .plan-pill {
   display: inline-block; background: var(--brand-ink); color: var(--brand);
-  border-radius: 999px; padding: 2px 10px; font-size: 0.85rem; font-weight: 600;
+  border-radius: 999px; padding: var(--space-2xs) var(--space-sm); font-size: 0.85rem; font-weight: 600;
 }
 .plan-card .plan-pill strong { color: var(--brand); font-weight: 600; }
 .plan-card .plan-status {
-  margin: 8px 0 0; padding-top: 8px; border-top: 1px solid rgba(253, 251, 247, 0.25);
+  margin: var(--space-xs) 0 0; padding-top: var(--space-xs); border-top: 1px solid color-mix(in oklab, var(--brand-ink) 25%, transparent);
   font-size: 0.9rem; color: var(--brand-meta);
 }
 .plan-card .plan-status strong { color: var(--brand-ink); font-weight: 600; }
 /* Fix pass: the pill's own strong must stay green on the cream
-   pill — the status rule above has equal specificity (0,2,1) and
+   pill. The status rule above has equal specificity (0,2,1) and
    comes later, so without this "Confirmed" renders cream-on-cream
    and the word vanishes inside its own pill. */
 .plan-card .plan-status .plan-pill strong { color: var(--brand); }
@@ -242,18 +259,19 @@ pre {
    tally is the point of a poll, so options get their own rows. */
 .poll-card {
   background: var(--card); border: 1px solid var(--line);
-  border-radius: var(--radius); padding: 20px 24px; margin: 12px 0;
+  border-radius: var(--radius); padding: 20px var(--space-lg); margin: var(--space-sm) 0;
+  color: var(--color-ink);
 }
-.poll-card p { margin: 0 0 8px; }
+.poll-card p { margin: 0 0 var(--space-xs); }
 .poll-card p:first-child { font-weight: 600; }
-.poll-card div { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 4px 0; }
+.poll-card div { display: flex; justify-content: space-between; align-items: center; gap: var(--space-xs); margin: var(--space-2xs) 0; }
 .poll-card div button { flex-shrink: 0; }
 .poll-card select { max-width: 100%; }
 /* Board list rows: one height, one gap, name and meta on one line.
    Confirmed rows get the card treatment from renderBoardPosts. */
-#list-posts li { margin-bottom: 8px; }
+#list-posts li { margin-bottom: var(--space-xs); }
 #list-posts li button {
-  width: 100%; text-align: left; min-height: 44px;
+  width: 100%; text-align: left; min-height: 40px;
 }
 #list-posts .plan-card button {
   width: auto; min-height: 0; padding: 0; border: none; background: none;
@@ -264,8 +282,8 @@ pre {
    flat list. Rail labels are mono dates; the dotted line is the
    spine; each row carries one dot on it. Date rails and the empty
    state sit on the spine without a dot of their own. */
-#list-posts.timeline { list-style: none; padding-left: 20px; margin-left: 4px; border-left: 2px dotted var(--line); }
-#list-posts.timeline > li { position: relative; margin-bottom: 12px; }
+#list-posts.timeline { list-style: none; padding-left: 20px; margin-left: var(--space-2xs); border-left: 2px dotted var(--line); }
+#list-posts.timeline > li { position: relative; margin-bottom: var(--space-sm); }
 #list-posts.timeline > li::before {
   content: ""; position: absolute; left: -25px; top: 20px; width: 8px; height: 8px;
   border-radius: 50%; background: var(--paper); border: 2px solid var(--muted);
@@ -273,51 +291,51 @@ pre {
 #list-posts.timeline > li.date-rail::before, #list-posts.timeline > li.board-state::before { display: none; }
 #list-posts.timeline > li.date-rail {
   font-family: var(--mono); font-size: 0.85rem; color: var(--muted);
-  margin: 20px 0 8px;
+  margin: 20px 0 var(--space-xs);
 }
-#list-posts.timeline > li.date-rail:first-child { margin-top: 4px; }
-/* Board rows: one scannable line — title in sans, when and status
+#list-posts.timeline > li.date-rail:first-child { margin-top: var(--space-2xs); }
+/* Board rows: one scannable line, title in sans, when and status
    in muted mono. */
 .row-title { font-weight: 500; }
 .row-meta { font-family: var(--mono); font-size: 0.85rem; color: var(--muted); }
 /* Members: one row per member, controls on the same line, even
-   heights — the name, the role select and the buttons share a row
+   heights. The name, the role select and the buttons share a row
    and wrap together on a phone instead of crowding the name. */
 #list-members li {
-  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
-  padding: 8px 0; border-bottom: 1px solid var(--line);
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-xs);
+  padding: var(--space-xs) 0; border-bottom: 1px solid var(--line);
 }
 #list-members li:last-child { border-bottom: none; }
 #list-members li select { width: auto; min-height: 40px; margin-top: 0; }
 #list-members li button { min-height: 40px; }
-footer { margin-top: 40px; font-size: 0.88rem; color: var(--muted); border-top: 1px solid var(--line); padding-top: 16px; }
+footer { margin-top: var(--space-xl); font-size: 0.88rem; color: var(--muted); border-top: 1px solid var(--line); padding-top: var(--space-md); }
 /* G8: override tri-state selects and rule-day checkboxes sit inline
-   next to their labels, like the time inputs — otherwise each
+   next to their labels, like the time inputs. Otherwise each
    member's four overrides would stack full-width. No new colours. */
-#list-overrides label { display: inline-block; margin: 4px 12px 4px 0; font-weight: 400; }
+#list-overrides label { display: inline-block; margin: var(--space-2xs) var(--space-sm) var(--space-2xs) 0; font-weight: 400; }
 #list-overrides select { display: inline-block; width: auto; }
-/* Fix pass: theme selects sit inline next to their label too — a
+/* Fix pass: theme selects sit inline next to their label too. A
    full-width control would dominate the Board header. */
 .theme-select { display: inline-block; width: auto; min-height: 40px; }
-#form-auto-confirm-rule .day-pick { display: inline-block; margin: 4px 12px 4px 0; font-weight: 400; }
+#form-auto-confirm-rule .day-pick { display: inline-block; margin: var(--space-2xs) var(--space-sm) var(--space-2xs) 0; font-weight: 400; }
 /* Character-as-state: the board's empty state and the catchup
    waiting state are drawn, not told. The empty-board image has no
    frame of its own; the awaiting image carries a baked green frame,
-   so it sits bare (no radius — rounding would cut the frame). */
-.board-state { list-style: none; text-align: center; padding: 24px 0; }
-.board-state img { max-width: 320px; width: 100%; height: auto; border-radius: 16px; display: block; margin: 0 auto 12px; }
+   so it sits bare (no radius, rounding would cut the frame). */
+.board-state { list-style: none; text-align: center; padding: var(--space-lg) 0; }
+.board-state img { max-width: 320px; width: 100%; height: auto; border-radius: 16px; display: block; margin: 0 auto var(--space-sm); }
 .board-state p { margin: 0; color: var(--muted); font-family: var(--mono); font-size: 0.9rem; }
 #catchup-awaiting-visual:empty { display: none; }
-#catchup-awaiting-visual img { max-width: 320px; width: 100%; height: auto; display: block; margin: 8px 0 12px; }
+#catchup-awaiting-visual img { max-width: 320px; width: 100%; height: auto; display: block; margin: var(--space-xs) 0 var(--space-sm); }
 /* Composer: one entry point for the Board's tool sections. The
    tools live below the list in the DOM; the composer opens one at
-   a time, in place. Telegram is not a tool — it always stays
+   a time, in place. Telegram is not a tool, it always stays
    visible, between Webhooks and Availability. */
-#board-composer { margin: 16px 0 8px; }
-.composer-label { font-size: 0.85rem; font-weight: 600; color: var(--muted); margin: 0 0 8px; }
-.composer-choices { display: flex; flex-wrap: wrap; gap: 8px; }
+#board-composer { margin: var(--space-md) 0 var(--space-xs); }
+.composer-label { font-size: 0.85rem; font-weight: 600; color: var(--muted); margin: 0 0 var(--space-xs); }
+.composer-choices { display: flex; flex-wrap: wrap; gap: var(--space-xs); }
 .composer-choices button[aria-pressed="true"] { background: var(--accent); color: var(--paper); border-color: var(--accent); }
-.composer-more { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.composer-more { display: flex; flex-wrap: wrap; gap: var(--space-xs); margin-top: var(--space-xs); }
 .composer-more[hidden] { display: none; }
 /* Tool sections: closed by default, opening in place with a
    height-only expansion (grid rows) and a short fade. The inner
@@ -327,14 +345,14 @@ footer { margin-top: 40px; font-size: 0.88rem; color: var(--muted); border-top: 
 .tool.tool-open { grid-template-rows: 1fr; opacity: 1; }
 /* Honest state labels: muted mono, only where the human must act.
    Never coloured, never a pill. Like the meta segments, a label
-   wraps as a whole unit, never mid-phrase — the row wraps before
+   wraps as a whole unit, never mid-phrase. The row wraps before
    the label, not inside it. */
 .state-label { font-family: var(--mono); font-size: 0.85rem; color: var(--muted); font-weight: 400; white-space: nowrap; }
 /* Meta segments wrap as whole units, never mid-phrase: "votes yes
    0 / maybe 0 / no 0" stays on one line and wraps as a unit. */
 .plan-status-seg { white-space: nowrap; }
-p.state-label { margin: 8px 0 0; }
-/* Tactile press: Vote, Confirm and RSVP pills press flat on tap —
+p.state-label { margin: var(--space-xs) 0 0; }
+/* Tactile press: Vote, Confirm and RSVP pills press flat on tap,
    instant, no transition, no shadow, no glow. The base button
    transition covers background, border and color only, so the
    scale lands at once. */
@@ -343,7 +361,7 @@ p.state-label { margin: 8px 0 0; }
 #btn-confirm:active, #btn-counter:active, #btn-reject:active,
 .composer-choices button:active, .composer-more button:active { transform: scale(0.98); }
 @media (min-width: 640px) {
-  body { padding: 0 24px 64px; }
+  body { padding: 0 var(--space-lg) var(--space-2xl); }
   header h1 { font-size: 2rem; }
 }
 /* Desktop shell: the nav becomes a left rail and the content goes
@@ -352,8 +370,8 @@ p.state-label { margin: 8px 0 0; }
    once; every other screen keeps the single column. */
 @media (min-width: 1024px) {
   body {
-    max-width: 1280px; padding: 0 32px 64px;
-    display: grid; grid-template-columns: 232px minmax(0, 1fr); column-gap: 32px;
+    max-width: 1280px; padding: 0 32px var(--space-2xl);
+    display: grid; grid-template-columns: 232px minmax(0, 1fr); column-gap: var(--gap-columns);
     grid-template-areas: "head head" "nav auth" "nav main" "nav foot";
   }
   body > header { grid-area: head; }
@@ -361,10 +379,11 @@ p.state-label { margin: 8px 0 0; }
     grid-area: nav; flex-direction: column; flex-wrap: nowrap; align-items: stretch;
     position: sticky; top: 0; align-self: start;
     border-bottom: none; border-right: 1px solid var(--line);
-    padding: 24px 16px 24px 0; margin: 0;
+    padding: var(--space-lg) var(--space-md) var(--space-lg) 0; margin: 0;
   }
+  body > nav .nav-mark { align-self: flex-start; margin: 0 0 var(--space-md); }
   body > nav button { text-align: left; width: 100%; }
-  body > nav button .nav-count { float: right; margin-left: 8px; }
+  body > nav button .nav-count { float: right; margin-left: var(--space-xs); }
   body > #auth { grid-area: auth; }
   body > main { grid-area: main; min-width: 0; }
   body > footer { grid-area: foot; }
@@ -374,12 +393,12 @@ p.state-label { margin: 8px 0 0; }
   }
   main:has(#screen-board.active, #screen-proposal.active) {
     display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
-    column-gap: 24px; align-items: start;
+    column-gap: var(--space-lg); align-items: start;
   }
 }
 /* Motion with meaning: a confirm animates the row into the green
    card once, in 220ms, anchored where the row was. Nothing else
-   moves on its own — no loops, no bounce, no hover travel. */
+   moves on its own, no loops, no bounce, no hover travel. */
 @keyframes confirm-in {
   from { opacity: 0.4; transform: translateY(2px) scale(0.985); }
   to { opacity: 1; transform: translateY(0) scale(1); }
@@ -389,38 +408,409 @@ p.state-label { margin: 8px 0 0; }
   * { scroll-behavior: auto !important; }
   .plan-card.just-confirmed, .tool { animation: none !important; transition: none !important; }
 }
+@media (pointer: coarse) {
+  button:not(nav button):not([data-setup-step]), nav button,
+  .setup-progress button[data-setup-step],
+  input, select, textarea { min-height: 44px; }
+}
 /* Home (focus pass, 18 Nov 2026): needs-you rows and More rows are
    full-width tappable rows, like board rows. No new colours. */
 #list-needs-you, #list-home-more { list-style: none; padding-left: 0; }
-#list-needs-you li, #list-home-more li { margin-bottom: 8px; }
+#list-needs-you li, #list-home-more li { margin-bottom: var(--space-xs); }
 /* Only the row's own button is full-width: the errand row's Accept /
    Decline buttons are secondary actions inside their row, so they
    stay small and inline next to the text. */
 #list-needs-you li > button:first-child, #list-home-more li button {
-  width: 100%; text-align: left; min-height: 44px;
+  width: 100%; text-align: left; min-height: 40px;
 }
-/* Home "Find a time" is a small link, not a button. */
+/* Home "Find a time" is a small link, not a button. The text stays
+   small but the hit target is 44px. */
 #btn-home-find-slots {
-  background: none; border: none; padding: 0; min-height: 0;
+  display: inline-flex; align-items: center; min-height: 44px;
+  background: none; border: none; padding: 0;
   color: var(--accent); text-decoration: underline; font-weight: 500;
 }
 #btn-home-find-slots:hover { background: none; color: var(--accent-dark); }
 /* Propose form "Find a time first" is a small link, like Home's. */
 #btn-proposal-find-slots {
-  background: none; border: none; padding: 0; min-height: 0;
+  display: inline-flex; align-items: center; min-height: 44px;
+  background: none; border: none; padding: 0;
   color: var(--accent); text-decoration: underline; font-weight: 500;
 }
 #btn-proposal-find-slots:hover { background: none; color: var(--accent-dark); }
 /* Receipt line on a home confirmed card: quiet cream meta, like the
    status line it follows. */
 .plan-card .plan-receipt {
-  margin: 8px 0 0; padding-top: 8px; border-top: 1px solid rgba(253, 251, 247, 0.25);
+  margin: var(--space-xs) 0 0; padding-top: var(--space-xs); border-top: 1px solid color-mix(in oklab, var(--brand-ink) 25%, transparent);
   font-size: 0.9rem; color: var(--brand-meta);
 }
 /* "Later" group inside Confirmed plans. */
 #list-home-confirmed h4 {
   font-size: 0.95rem; font-weight: 600; color: var(--muted);
-  margin: 16px 0 4px;
+  margin: var(--space-md) 0 var(--space-2xs);
 }
 /* Home More toggle: same flat press as the composer buttons. */
 #btn-home-more:active { transform: scale(0.98); }
+/* --- Friends --- */
+/* Friends is one quiet list surface: each group a head over its rows,
+   parted by hairlines. Rows follow the Members pattern (name and
+   actions on one line, wrapping together on a phone). No new colours. */
+#screen-friends > p:not(.state-label) { text-wrap: pretty; }
+#screen-friends .friends-group {
+  border-top: 1px solid var(--line);
+  padding: var(--space-md) 0 var(--space-lg);
+}
+#screen-friends .friends-group:first-of-type {
+  border-top: none; padding-top: var(--space-xs);
+}
+#screen-friends .friends-group h3 { margin-top: 0; }
+#screen-friends .friends-group p { text-wrap: pretty; }
+#screen-friends ul {
+  list-style: none; padding-left: 0; margin: var(--space-xs) 0;
+}
+#screen-friends ul li {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-xs);
+  padding: var(--space-xs) 0; border-bottom: 1px solid var(--line);
+}
+#screen-friends ul li:last-child { border-bottom: none; }
+#screen-friends ul li button { flex-shrink: 0; }
+#screen-friends ul li button:first-of-type { margin-left: auto; }
+#screen-friends #group-friends-picker label {
+  display: inline-flex; align-items: center; gap: var(--space-2xs);
+  margin: 0 var(--space-md) var(--space-xs) 0; font-weight: 400;
+}
+#screen-friends #group-friends-picker input[type="checkbox"] { margin: 0; }
+#screen-friends form button[type="submit"] { white-space: nowrap; }
+/* --- /Friends --- */
+/* --- Groups --- */
+/* Hallmark · reworded "A couple is a group of 2 — same screens, same code path." to "A couple is a group of 2. Same screens, same code path." · 19 names the dash */
+/* Hallmark · reworded "Members can invite too when the group allows member invites — the Owner can switch that on in the group settings below." to "Members can invite too when the group allows member invites. The Owner can switch that on in the group settings below." · 19 names the dash */
+/* Groups: one quiet list leads; the create form is the screen's one
+   primary action; invite and join sit in hairline-parted blocks
+   below. No new colours, no new faces; spacing on the 4px scale. */
+#screen-groups #selected-group-text {
+  color: var(--muted); font-family: var(--mono); font-size: var(--text-sm);
+  margin-top: var(--space-xs);
+}
+#screen-groups #list-groups, #screen-groups #list-group-invites {
+  list-style: none; padding-left: 0; margin: var(--space-sm) 0;
+}
+#screen-groups #list-groups li, #screen-groups #list-group-invites li {
+  margin-bottom: 0; padding: var(--space-xs) 0; border-bottom: 1px solid var(--line);
+}
+#screen-groups #list-groups li:last-child, #screen-groups #list-group-invites li:last-child { border-bottom: none; }
+#screen-groups #list-groups li button {
+  width: 100%; text-align: left; white-space: normal; overflow-wrap: break-word;
+}
+#screen-groups #list-group-invites li {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-xs);
+}
+#screen-groups #list-group-invites li button { flex-shrink: 0; }
+#screen-groups h3 {
+  margin-top: var(--space-lg); margin-bottom: var(--space-xs);
+  padding-top: var(--space-md); border-top: 1px solid var(--line);
+}
+#screen-groups small { color: var(--muted); }
+#screen-groups #invite-token-output {
+  font-family: var(--mono); font-size: var(--text-sm);
+  overflow-wrap: break-word; word-break: break-all; margin-top: var(--space-xs);
+}
+#screen-groups #invite-token-output:empty { display: none; }
+#screen-groups button { white-space: nowrap; }
+/* --- /Groups --- */
+/* --- Setup --- */
+/* Setup record (stamp lives at the top of this file, shared; the
+   phase-3 sweep lifts these lines there):
+   reworded "Setup — connect your Muse" to "Connect your Muse" · 19 names the dash
+   reworded the welcome paragraph to one line plus a link to the landing page · 58 names the explainer
+   dropped "Do these once, in order. After this, your Muse does the scheduling — this page is only for setup, managing people and privacy, and checking the board." · 69 names the echo of the welcome line
+   reworded all five steps to one line each, no dashes · 19 names the dashes; every invite-only fact kept once, next to its step
+   reworded "Auto-check — included in the mega prompt, no second paste" to "Auto-check needs no second paste" · 19 names the dash
+   judged 63: the progress buttons read "1 · Sign up" — one dot joining a step number to its name, a live state, not a meta string
+   Kept: every id, data-setup-step, link, button and status line in the section; the header disclaimer and all terms/consent text untouched (outside this section). */
+/* Setup: the welcome card centres its one line under the mark; the
+   next-step line is plain text inside the card, not a box inside a
+   box (4). The five steps are rows with mono numerals (a real ol,
+   the sequence is genuine); the mega prompt keeps the shared pre.
+   One filled primary in this screen: Allow notifications. */
+#setup-welcome p { text-align: center; }
+#setup-welcome #setup-next {
+  background: none; border: none; padding: var(--space-2xs) 0 0;
+}
+#screen-setup .setup-steps {
+  list-style: none; counter-reset: setup-step;
+  padding: 0; margin: var(--space-md) 0;
+}
+#screen-setup .setup-steps > li {
+  counter-increment: setup-step;
+  position: relative;
+  padding: var(--space-md) 0 var(--space-md) var(--space-xl); margin: 0;
+  border-top: 1px solid var(--line);
+}
+#screen-setup .setup-steps > li:last-child { border-bottom: 1px solid var(--line); }
+#screen-setup .setup-steps > li::before {
+  content: counter(setup-step);
+  position: absolute; left: 0; top: var(--space-md);
+  font-family: var(--mono); font-size: 0.9rem; color: var(--accent);
+  line-height: 1.6;
+}
+#btn-allow-notifications-setup, #btn-copy-mega-prompt { margin: var(--space-xs) 0; }
+/* --- /Setup --- */
+/* --- Settings --- */
+/* Settings: one quiet card per form, one head each; the two headless
+   blocks (sharing scopes, leave group) got a head in the markup. The
+   cards reuse the shared .card rule, they do not restate it (F7).
+   Status lines sit as plain text inside their card, never a box in a
+   box; token outputs read as code. Labels one step smaller than body.
+   Record: shortened "Save my scopes for the selected group" to "Save
+   scopes", "Check this plan against my limits" to "Check this plan",
+   "Generate platform invite code" to "Generate invite code" (49).
+   Punctuation-only dash fixes (19) and curly apostrophes (F1) on the
+   fixable lines; the recovery, token, invite and notification copy
+   keeps its dashes, that copy explains security behaviour and
+   consent, and rewording it is the owner's call. */
+#screen-settings > div > h3:first-child { margin-top: 0; }
+#screen-settings h4 {
+  font-size: var(--text-md); font-weight: 600; letter-spacing: var(--tracking-display);
+  margin: var(--space-md) 0 var(--space-2xs); text-wrap: balance;
+}
+#screen-settings label { font-size: var(--text-sm); }
+#screen-settings small { font-size: var(--text-sm); color: var(--muted); }
+#screen-settings ul { padding-left: var(--space-lg); }
+#screen-settings button { white-space: nowrap; }
+#screen-settings [id$="-status"] {
+  background: none; border: none; padding: 0; margin: var(--space-xs) 0 0;
+  font-size: var(--text-sm);
+}
+#screen-settings #check-limits-result {
+  background: none; border: none; padding: 0; margin: var(--space-xs) 0 0;
+  font-size: var(--text-sm);
+}
+#screen-settings #check-limits-result:empty { display: none; }
+#screen-settings #board-token-output,
+#screen-settings #platform-invite-output {
+  font-family: var(--mono); font-size: var(--text-sm); overflow-wrap: break-word;
+  margin: var(--space-xs) 0 0;
+}
+/* --- /Settings --- */
+/* --- Proposal --- */
+/* Proposal is the decision screen: the detail reads as one poster,
+   the choice as one row. The confirmed plan keeps the green card
+   signature (shared .plan-card); the poster panel below applies only
+   to the proposed detail, never around a card (gate 4). It is a
+   tinted well, not another card, so the detail reads as a document
+   rather than an interactive card. The
+   pre-confirm hint sits directly above Confirm and the household
+   verdict under the detail, both quiet lines that wrap between
+   phrases, never inside one. Record: dashes to stops, colons and
+   commas (19) on the backup, slot-count, RSVP, attendance,
+   permissions and confirm-note lines; curly apostrophes (F1) on
+   can't, Can't, I'm, app's and “[Counter-proposal]”; "Save my
+   permissions for this plan" shortened to "Save permissions" (49);
+   "Reply to the proposal instead" kept whole for the T11 harness
+   check and set nowrap (49). "Find a time first" lives in the Board
+   propose form, not here. */
+#screen-proposal > h2 {
+  font-size: var(--text-display-s); font-weight: 600;
+  letter-spacing: var(--tracking-display); line-height: 1.2;
+  margin: var(--space-sm) 0; text-wrap: balance;
+}
+#screen-proposal h3 {
+  font-size: var(--text-lg); font-weight: 600;
+  letter-spacing: var(--tracking-display); line-height: 1.2;
+  margin: var(--space-lg) 0 var(--space-xs); text-wrap: balance;
+}
+#screen-proposal p:not(.state-label) { text-wrap: pretty; }
+/* The :not() above is load-bearing, not style: text-wrap is part of
+   the white-space shorthand now, so an ID-scoped pretty rule would
+   outrank shared .state-label nowrap and let "proposed, not
+   confirmed" wrap mid-phrase (caught by the rendered probe). */
+#screen-proposal button { white-space: nowrap; }
+/* Poster detail: the proposed plan's plain lines sit on one card
+   surface, the title line leads. When the detail holds the green
+   confirmed card or a poll card, the container stays bare. */
+#proposal-detail:not(:has(.plan-card, .poll-card)) {
+  background: var(--color-paper-3);
+  border-radius: var(--radius); padding: var(--space-md) var(--space-lg);
+  margin: var(--space-sm) 0; color: var(--color-ink);
+}
+#proposal-detail:not(:has(.plan-card, .poll-card)) p { margin: 0 0 var(--space-2xs); }
+#proposal-detail:not(:has(.plan-card, .poll-card)) p:last-child { margin-bottom: 0; }
+#proposal-detail:not(:has(.plan-card, .poll-card)) p:first-child:nth-last-child(n+2) {
+  font-size: 1.35rem; font-weight: 600; letter-spacing: var(--tracking-display);
+  line-height: 1.2; text-wrap: balance;
+}
+/* The confirmed card's attribution line: quiet cream meta, like the
+   receipt line it follows. Scoped to the detail so board cards keep
+   their inherited treatment. */
+#proposal-detail .plan-card .plan-confirmed-by {
+  margin: var(--space-xs) 0 0; padding-top: var(--space-xs);
+  border-top: 1px solid color-mix(in oklab, var(--brand-ink) 25%, transparent);
+  font-size: 0.9rem; color: var(--brand-meta);
+}
+/* Quiet lines: the household verdict under the detail and the
+   pre-confirm hint above Confirm. Never a box, never coloured. */
+#proposal-household-verdict,
+#proposal-pre-confirm-hint {
+  color: var(--muted); font-size: var(--text-sm);
+  margin: var(--space-sm) 0; text-wrap: pretty;
+}
+#proposal-household-verdict:empty,
+#proposal-pre-confirm-hint:empty { display: none; }
+/* Decision row: the bare div directly after the hint holds Confirm
+   and Reject (T55 pins that exact markup, so the row is reached by
+   adjacency, not a class). Confirm takes the width; Reject stays
+   compact. The next div holds the reject reason and the quiet
+   counter-proposal link. */
+#proposal-pre-confirm-hint + div {
+  display: flex; flex-wrap: wrap; gap: var(--space-xs);
+  margin: var(--space-sm) 0;
+}
+#proposal-pre-confirm-hint + div #btn-confirm { flex: 1 1 auto; }
+#proposal-pre-confirm-hint + div + div { margin: 0 0 var(--space-sm); }
+#proposal-pre-confirm-hint + div + div #btn-counter {
+  background: none; border: none; padding: 0;
+  color: var(--accent); text-decoration: underline; font-weight: 500;
+  margin-top: var(--space-xs);
+}
+#proposal-pre-confirm-hint + div + div #btn-counter:hover { color: var(--accent-dark); background: none; }
+/* Vote and RSVP are one row each; the buttons wrap between buttons,
+   never inside a label. The guests label takes its own row. */
+.vote-row {
+  display: flex; flex-wrap: wrap; gap: var(--space-xs);
+  margin: var(--space-xs) 0;
+}
+.rsvp-row {
+  display: flex; flex-wrap: wrap; gap: var(--space-xs); align-items: center;
+  margin: var(--space-xs) 0;
+}
+.rsvp-row > label { flex: 1 1 100%; margin: 0; }
+/* --- /Proposal --- */
+/* --- Board --- */
+/* Board screen: the working surface. The composer is the one bar that
+   opens everything; each tool opens in place as one bordered card on
+   the card surface; the Telegram panel stays visible between its
+   neighbours, parted by a hairline, never collapsed into the composer.
+   The confirmed green card keeps its form (shared rules above). */
+/* Composer: one bar. A tinted well holds the choices and the More row,
+   so the bar reads as one thing; the label stays a quiet sentence-case
+   line in the body face, a step smaller. */
+#board-composer { background: var(--raised); border-radius: var(--radius); padding: var(--space-md); }
+/* Tool sections: one composition each. Closed they take no space at
+   all (shared .tool grid, 0fr); open, the section is one bordered
+   card, the same radius as the confirmed plan card. Padding, border
+   and margin live only on .tool-open, so nothing shows while closed. */
+#screen-board .tool.tool-open {
+  background: var(--card); border: 1px solid var(--line);
+  border-radius: var(--radius); padding: var(--space-md) var(--space-lg);
+  margin: var(--space-sm) 0;
+}
+/* The tool's heading is its first line: no extra air above it inside
+   the card. */
+#screen-board .tool.tool-open > .tool-inner > :first-child { margin-top: 0; }
+/* Tool subheads: balanced, one weight, and closer to what they head
+   than to what precedes them, on the 4px scale. */
+#screen-board .tool h4 {
+  text-wrap: balance; font-size: 1rem; font-weight: 600; letter-spacing: -0.01em;
+  margin: var(--space-md) 0 var(--space-2xs);
+}
+/* Board buttons keep their labels on one line (49a): the composer
+   choices, the More row, the header actions and every tool button.
+   The post-list row buttons are excluded: their titles are free text
+   and may wrap. */
+#screen-board .composer-choices button, #screen-board .composer-more button,
+#screen-board .tool button, #screen-board > div > button,
+#screen-board > button { white-space: nowrap; }
+/* Telegram panel: not a tool, always visible. A hairline above its
+   heading parts it from the tools, with air below it before the next
+   tool; it never takes the tool card. */
+#screen-board > h3 {
+  border-top: 1px solid var(--line); padding-top: var(--space-lg);
+  margin-top: var(--space-lg);
+}
+#telegram-unlink { margin-bottom: var(--space-md); }
+/* --- /Board --- */
+/* --- Home --- */
+/* Home (focus pass, 18 Nov 2026, kept structure): what needs you, plan
+   something, confirmed plans, more. One composition per part: hairline
+   rows for what needs you, a tinted well for the launcher, the green
+   card bigger for confirmed plans, a quiet toggle for More. */
+/* The four parts part with one rung of air; the heads sit on it. */
+#screen-catchup > div { margin-top: var(--space-lg); }
+#screen-catchup .home-lead { color: var(--muted); }
+/* The scope filter is one quiet row: label beside its select. */
+#screen-catchup .home-filter { display: flex; align-items: center; gap: var(--space-sm); margin-top: var(--space-md); }
+#screen-catchup .home-filter select { width: auto; flex: 1 1 auto; min-width: 0; margin-top: 0; }
+/* What needs you and More are rows, not spaced buttons: hairlines
+   part them, the row itself is flat paper, one wash on hover and the
+   flat press on tap. The errand row's Accept / Decline buttons are
+   not the row's first child, so they keep their small button form. */
+#screen-catchup #list-needs-you li, #screen-catchup #list-home-more li { margin-bottom: 0; border-bottom: 1px solid var(--line); }
+#screen-catchup #list-needs-you li:last-child, #screen-catchup #list-home-more li:last-child { border-bottom: none; }
+#screen-catchup #list-needs-you li > button:first-child, #screen-catchup #list-home-more li button { padding: var(--space-sm) var(--space-xs); border: none; border-radius: 0; background: none; }
+#screen-catchup #list-needs-you li > button:first-child:hover, #screen-catchup #list-home-more li button:hover { background: var(--raised); }
+#screen-catchup #list-needs-you li > button:first-child:active, #screen-catchup #list-home-more li button:active { transform: scale(0.98); }
+/* Plan something is the one tinted well on Home: Propose carries the
+   green fill (the shared primary recipe), Poll and Expense stay
+   quiet, Find a time stays a link, Household sits under its own
+   hairline with its facts as whole-unit segments. */
+#screen-catchup #home-plan { background: var(--color-paper-3); border-radius: var(--radius); padding: var(--space-lg); }
+#screen-catchup #home-plan h3 { margin-top: 0; }
+#screen-catchup #home-plan > p { margin-top: var(--space-sm); }
+#screen-catchup #home-plan .composer-choices button { white-space: nowrap; }
+#screen-catchup .home-household-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-xs) var(--space-sm); border-top: 1px solid var(--line); padding-top: var(--space-sm); }
+#screen-catchup #btn-home-household { white-space: nowrap; }
+/* Confirmed plans: the green card carries the screen, so on Home it
+   stands taller and its title a step larger. Board and Proposal
+   cards are untouched: this override is scoped to Home's list. */
+#screen-catchup #list-home-confirmed .plan-card { padding: var(--space-xl) var(--space-lg); margin: var(--space-md) 0; }
+#screen-catchup #list-home-confirmed .plan-card h3 { font-size: var(--text-display-s); }
+#screen-catchup #list-home-confirmed h4 { margin-top: var(--space-lg); }
+/* More parts from Confirmed with a hairline and sits quiet. */
+#screen-catchup #home-more { border-top: 1px solid var(--line); padding-top: var(--space-md); }
+#screen-catchup #home-more h3 { margin-top: 0; }
+#screen-catchup #btn-home-more { width: 100%; text-align: left; white-space: nowrap; }
+/* --- /Home --- */
+/* --- Auth --- */
+/* Sign-in is one quiet card (the shared container recipe): heading,
+   status line, form, notes. Sign in is the one primary action;
+   Sign up and Sign out are quiet secondaries; Forgot password is
+   a link, not a button. */
+#auth > p { margin-top: var(--space-sm); }
+#auth #forgot-password { margin-top: var(--space-md); }
+#form-auth > button { margin: var(--space-xs) var(--space-xs) 0 0; }
+/* A quiet link keeps the 44px hit target of a button with none of
+   the chrome: no fill, no border, an underline, accent text. */
+#btn-forgot.link-quiet {
+  display: inline-flex; align-items: center; min-height: 44px;
+  background: none; border: none; padding: 0;
+  color: var(--accent); text-decoration: underline; font-weight: 500;
+}
+#btn-forgot.link-quiet:hover { background: none; color: var(--accent-dark); }
+/* --- /Auth --- */
+/* Hallmark screen styles go below this line — one delimited block per screen. */
+
+/* Board polish pass (23 Dec 2026, gemini-frontend-design): rows
+   read as quiet cards on the timeline spine, title over meta,
+   confirmed dot filled, composer choices as pills. CSS only;
+   markup and text from app.js are unchanged. */
+#list-posts li button {
+  background: var(--card); border: 1px solid var(--line);
+  border-radius: 14px; padding: 14px var(--space-md);
+  transition: background-color 160ms var(--ease), border-color 160ms var(--ease), transform 160ms var(--ease);
+}
+#list-posts li button:hover { background: var(--raised); border-color: var(--muted); }
+#list-posts li button:active { transform: scale(0.99); }
+#list-posts .row-title { display: block; font-size: 1.02rem; font-weight: 550; line-height: 1.35; }
+#list-posts .row-meta { display: block; margin-top: 3px; font-size: 0.82rem; }
+#list-posts.timeline > li::before { border-color: var(--accent); top: 24px; }
+#list-posts.timeline > li:has(.plan-card)::before { background: var(--accent); }
+#list-posts.timeline > li.date-rail {
+  font-weight: 600; color: var(--secondary); letter-spacing: 0.02em;
+  padding-bottom: var(--space-2xs); border-bottom: 1px solid var(--line);
+}
+.plan-card { border-radius: 18px; padding: 22px var(--space-lg); }
+.composer-choices button, .composer-more button { border-radius: 999px; padding: var(--space-xs) 18px; }
+@media (prefers-reduced-motion: reduce) {
+  #list-posts li button { transition: none; }
+}

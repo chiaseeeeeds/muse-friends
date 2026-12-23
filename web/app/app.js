@@ -659,12 +659,15 @@ function formatPlanWhen(p) {
 // (who/when/counts on the board, replies/votes in the detail).
 // onSelect adds the "View proposal" button; the detail omits it.
 // Meta lines wrap as whole segments, never mid-phrase: split a
-// " · "-joined status string into nowrap spans, so "votes yes 0 /
-// maybe 0 / no 0" stays on one line and wraps as a unit.
-function appendMetaSegments(parent, text) {
-  const segs = String(text || "").split(" · ").map((s) => s.trim()).filter(Boolean);
+// separator-joined status string into nowrap spans, so "votes yes 0 /
+// maybe 0 / no 0" stays on one line and wraps as a unit. The default
+// separator is " · "; callers that must not carry a dot-joined meta
+// string (gate 63) pass their own, e.g. ", ".
+function appendMetaSegments(parent, text, sep) {
+  const joiner = sep === undefined ? " · " : sep;
+  const segs = String(text || "").split(joiner).map((s) => s.trim()).filter(Boolean);
   segs.forEach((seg, i) => {
-    if (i > 0) parent.appendChild(document.createTextNode(" · "));
+    if (i > 0) parent.appendChild(document.createTextNode(joiner));
     const span = document.createElement("span");
     span.className = "plan-status-seg";
     span.textContent = seg;
@@ -1960,7 +1963,7 @@ function renderNeedsYou() {
           label.textContent = "awaiting your vote";
           btn.appendChild(document.createTextNode(" "));
           btn.appendChild(label);
-          if (p.data && p.data.deadline) btn.appendChild(document.createTextNode(" — closes " + formatWhen(p.data.deadline)));
+          if (p.data && p.data.deadline) btn.appendChild(document.createTextNode(", closes " + formatWhen(p.data.deadline)));
           btn.addEventListener("click", () => { openPostFromHome(p); });
           rows.push({ cat: 1, date: dateOf(p), el: btn });
         } else if (p.type === "proposal") {
@@ -1973,7 +1976,7 @@ function renderNeedsYou() {
           label.textContent = "awaiting your reply";
           btn.appendChild(document.createTextNode(" "));
           btn.appendChild(label);
-          if (p.data && p.data.deadline_at) btn.appendChild(document.createTextNode(" — Needs reply by " + formatDeadline(p.data.deadline_at)));
+          if (p.data && p.data.deadline_at) btn.appendChild(document.createTextNode(", needs reply by " + formatDeadline(p.data.deadline_at)));
           btn.addEventListener("click", () => { openPostFromHome(p); });
           rows.push({ cat: 0, date: dateOf(p), el: btn });
         }
@@ -1988,7 +1991,7 @@ function renderNeedsYou() {
     if (c.my_receipt) continue;
     const prefix = catchupFilter === "all" ? ("[" + (c.group_name || "(unnamed group)") + "] ") : "";
     const li = document.createElement("li");
-    li.textContent = prefix + "Receipt for " + (c.title || "(untitled)") + " — my receipt: not yet written. Your Muse records the receipt after confirming.";
+    li.textContent = prefix + "Receipt for " + (c.title || "(untitled)") + ", my receipt: not yet written. Your Muse records the receipt after confirming.";
     const ms = c.starts_at ? new Date(c.starts_at).getTime() : NaN;
     rows.push({ cat: 2, date: Number.isNaN(ms) ? Infinity : ms, el: li });
   }
@@ -2029,7 +2032,7 @@ function renderNeedsYou() {
         if (it.status !== "pending") continue;
         const li = document.createElement("li");
         const span = document.createElement("span");
-        span.textContent = groupPrefix + "Accept / decline " + (r.runner_name || "someone") + "’s run — " + r.store + " — “" + it.item + "”";
+        span.textContent = groupPrefix + "Accept / decline " + (r.runner_name || "someone") + "’s run, " + r.store + ", “" + it.item + "”";
         li.appendChild(span);
         const acceptBtn = document.createElement("button");
         acceptBtn.type = "button"; acceptBtn.textContent = "Accept";
@@ -2070,7 +2073,7 @@ function renderNeedsYou() {
       const daysAgo = r.updated_at ? Math.floor((Date.now() - new Date(r.updated_at).getTime()) / 86400000) : null;
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.textContent = groupPrefix + "Re-confirm your availability — " + formatWhen(r.start_at) + " – " + formatWhen(r.end_at);
+      btn.textContent = groupPrefix + "Re-confirm your availability, " + formatWhen(r.start_at) + " – " + formatWhen(r.end_at);
       const label = document.createElement("span");
       label.className = "state-label";
       label.textContent = "stale — " + (daysAgo === null ? "answer too old" : daysAgo + (daysAgo === 1 ? " day" : " days") + " old");
@@ -2150,12 +2153,16 @@ function renderHomeConfirmed() {
       const card = buildPlanCard(p, " · " + who + (when ? " · " + when : ""), () => { openPostFromHome(p); });
       const comm = (myCommitmentsCache || []).find((c) => c.post_id === p.id);
       if (comm) {
-        const receipt = comm.my_receipt ? ("my receipt: calendar " + (comm.my_receipt.calendar || "?")) : "my receipt: not yet written — your Muse records the receipt after confirming";
+        const receipt = comm.my_receipt ? ("my receipt: calendar " + (comm.my_receipt.calendar || "?")) : "my receipt: not yet written, your Muse records the receipt after confirming";
         const rule = comm.rule_used ? ("via " + (comm.rule_used === "manual" ? "manual confirm" : "rule “" + comm.rule_used + "”")) : "";
         const waiting = (comm.waiting || []).filter((w) => w.indexOf("receipt not yet written") !== 0 && w !== "calendar entry failed" && w !== "calendar entry skipped");
         const line = document.createElement("p");
         line.className = "plan-receipt";
-        line.textContent = receipt + (rule ? " · " + rule : "") + (waiting.length > 0 ? " · still waiting: " + waiting.join("; ") : "");
+        // Whole-unit segments, like the plan-card meta line: the
+        // receipt, the rule and the waiting list each wrap as a unit,
+        // never mid-phrase, and the line carries no dot-joined meta
+        // string (gate 63). The text reads exactly as before.
+        appendMetaSegments(line, receipt + (rule ? " · " + rule : "") + (waiting.length > 0 ? " · still waiting: " + waiting.join("; ") : ""));
         card.appendChild(line);
       }
       wrap.appendChild(card);
@@ -2237,8 +2244,9 @@ function renderHouseholdRow() {
   const el = document.getElementById("home-household-summary");
   const btn = document.getElementById("btn-home-household");
   if (!el) return;
+  el.replaceChildren();
   if (loadedFlags && loadedFlags.household_limits === false) {
-    el.textContent = "Household is off for this group — enable it in Settings.";
+    el.textContent = "Household is off for this group, enable it in Settings.";
     if (btn) btn.disabled = true;
     return;
   }
@@ -2252,7 +2260,11 @@ function renderHouseholdRow() {
       if (!p.parent_id && p.type === "proposal" && (p.status === "proposed" || p.status === "checking")) openProposals++;
     }
   }
-  el.textContent = limits.length + (limits.length === 1 ? " limit" : " limits") + " · " + errands.length + (errands.length === 1 ? " open errand" : " open errands") + " · " + openProposals + (openProposals === 1 ? " open proposal" : " open proposals");
+  // Whole-unit segments, like the plan-card meta line: each fact
+  // wraps as a unit, never mid-phrase, and the line carries no
+  // dot-joined meta string (gate 63) — the facts join with commas.
+  // The text reads the same facts as before, comma-joined.
+  appendMetaSegments(el, limits.length + (limits.length === 1 ? " limit" : " limits") + ", " + errands.length + (errands.length === 1 ? " open errand" : " open errands") + ", " + openProposals + (openProposals === 1 ? " open proposal" : " open proposals"), ", ");
 }
 
 // Overhaul: nav badges — quiet mono counts, no pills. Catchup shows

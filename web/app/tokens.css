@@ -1,0 +1,58 @@
+/* Hallmark · tokens for Muse Friends — filled from the brand palette the pre-flight found (design-language.md, 7 Nov 2026). Hex values converted to oklch; the hex originals live in design-language.md §2. */
+:root {
+  --space-3xs: 2px; --space-2xs: 4px; --space-xs: 8px; --space-sm: 12px; --space-md: 16px; --space-lg: 24px; --space-xl: 40px; --space-2xl: 64px; --space-3xl: 96px; --space-4xl: 144px;
+  --text-xs: 0.75rem; --text-sm: 0.875rem; --text-md: 1rem; --text-lg: 1.2rem; --text-xl: 1.44rem; --text-2xl: 1.728rem; --text-3xl: 2.074rem;
+  --text-display-s: 1.44rem; --text-display: 1.728rem; --text-section: 1.2rem; --text-title: 1rem; --text-lead: 1rem;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1); --ease-in: cubic-bezier(0.7, 0, 0.84, 0); --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --dur-micro: 120ms; --dur-short: 220ms; --dur-long: 420ms;
+  --color-error: oklch(43.4% 0.129 24); --color-success: oklch(44.1% 0.056 173);
+  --color-warn-deep: oklch(39.5% 0.105 25); /* the warn notice inside the green header band */
+  --container: 1280px; --gutter: 32px; --gap-columns: 32px; --section-gap-s: 120px; --section-gap: 144px; --section-gap-l: 176px;
+  --z-base: 1; --z-raised: 10; --z-dropdown: 100; --z-sticky: 200; --z-sticky-nav: 300; --z-modal: 400; --z-toast: 500; --z-tooltip: 600;
+  --color-paper: oklch(97.1% 0.006 85); --color-paper-2: oklch(98.9% 0.006 85); --color-paper-3: oklch(95.4% 0.011 77);
+  --color-ink: oklch(22.5% 0.011 73); --color-ink-2: oklch(45.5% 0.021 73); --color-muted: oklch(50.7% 0.018 77);
+  --color-rule: oklch(90.9% 0.015 81);
+  --color-accent: oklch(44.1% 0.056 173); --color-accent-ink: oklch(98.9% 0.006 85); --color-focus: oklch(22.5% 0.011 73);
+  --font-display: "IBM Plex Sans", system-ui, sans-serif; --font-body: "IBM Plex Sans", system-ui, sans-serif; --font-outlier: "IBM Plex Mono", ui-monospace, monospace;
+  --display-weight: 600;
+  --radius-card: 16px; --radius-pill: 999px; --rule-hair: 1px; --shadow-card: none;
+  --tracking-display: -0.01em;
+  /* Brand aliases (the app's own token names, kept so app.js-driven markup and style.css keep reading them): */
+  --paper: var(--color-paper); --card: var(--color-paper-2); --raised: var(--color-paper-3);
+  --ink: var(--color-ink); --secondary: var(--color-ink-2); --muted: var(--color-muted);
+  --line: var(--color-rule); --accent: var(--color-accent); --accent-dark: oklch(39.8% 0.050 176); --accent-soft: oklch(94.4% 0.011 168);
+  --warn: var(--color-error); --warn-soft: oklch(96.5% 0.02 24);
+  --brand: var(--color-accent); --brand-dark: oklch(39.8% 0.050 176); --brand-ink: var(--color-accent-ink); --brand-meta: oklch(84.7% 0.03 168);
+  --radius: var(--radius-card);
+  --sans: var(--font-body); --mono: var(--font-outlier);
+  --ease: var(--ease-out);
+}
+/* Dark mode: same structure as the app's style.css — [data-theme="dark"] wins over the OS setting; the media query below only applies when no override is set. Brand green stays the brand surface in both themes; sage is the accent. */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --color-paper: oklch(22.0% 0.009 75); --color-paper-2: oklch(25.1% 0.016 79); --color-paper-3: oklch(28.1% 0.014 67);
+  --color-ink: oklch(92.9% 0.014 85); --color-ink-2: oklch(73.8% 0.029 84); --color-muted: oklch(64.7% 0.023 79);
+  --color-rule: oklch(32.6% 0.018 74);
+  --color-accent: oklch(72.7% 0.058 171); --color-accent-ink: oklch(22.5% 0.011 73); --brand-ink: oklch(92.9% 0.014 85); --color-focus: oklch(92.9% 0.014 85);
+  --color-error: oklch(72.3% 0.106 20); --color-success: oklch(72.7% 0.058 171);
+  --brand: oklch(44.1% 0.056 173); /* brand green stays the brand surface in dark mode too (design.md) */
+  --color-warn-deep: oklch(44.0% 0.11 24);
+  --accent-dark: oklch(62.0% 0.05 171); --accent-soft: oklch(31.0% 0.029 166);
+  --warn-soft: oklch(28.3% 0.037 20);
+  --brand-meta: oklch(74.0% 0.035 168);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+    color-scheme: dark;
+    --color-paper: oklch(22.0% 0.009 75); --color-paper-2: oklch(25.1% 0.016 79); --color-paper-3: oklch(28.1% 0.014 67);
+    --color-ink: oklch(92.9% 0.014 85); --color-ink-2: oklch(73.8% 0.029 84); --color-muted: oklch(64.7% 0.023 79);
+    --color-rule: oklch(32.6% 0.018 74);
+    --color-accent: oklch(72.7% 0.058 171); --color-accent-ink: oklch(22.5% 0.011 73); --brand-ink: oklch(92.9% 0.014 85); --color-focus: oklch(92.9% 0.014 85);
+    --color-error: oklch(72.3% 0.106 20); --color-success: oklch(72.7% 0.058 171);
+  --brand: oklch(44.1% 0.056 173); /* brand green stays the brand surface in dark mode too (design.md) */
+  --color-warn-deep: oklch(44.0% 0.11 24);
+    --accent-dark: oklch(62.0% 0.05 171); --accent-soft: oklch(31.0% 0.029 166);
+    --warn-soft: oklch(28.3% 0.037 20);
+    --brand-meta: oklch(74.0% 0.035 168);
+  }
+}

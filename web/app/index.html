@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Muse Friends — App</title>
+<title>Muse Friends App</title>
 <meta name="description" content="A shared board where your groups plan dates and events together, through your own Muse. The app is the human window onto that board.">
 <link rel="icon" type="image/svg+xml" href="../favicon.svg">
 <link rel="icon" type="image/png" sizes="32x32" href="../favicon-32.png">
@@ -31,10 +31,21 @@
     <img src="icon-512.png" alt="Muse Friends" width="56" height="56">
     <h1>Muse Friends</h1>
   </div>
-  <p class="app-note">You are in the app at <a href="/app/">/app/</a>. New here? Start at the <a href="/">landing page</a> — it explains Muse Friends and the beta waitlist.</p>
-  <p class="notice">Not affiliated with or endorsed by Meta. This is an independent, external service that each person's own agent can use — it is not a Muse Connector and it is not an official Muse integration.</p>
+  <p class="app-note">You are in the app at <a href="/app/">/app/</a>. New here? Start at the <a href="/">landing page</a>, which explains Muse Friends and the beta waitlist.</p>
+  <p class="notice">Not affiliated with or endorsed by Meta. This is an independent, external service that each person’s own agent can use. It is not a Muse Connector and it is not an official Muse integration.</p>
   <p id="config-notice" class="notice warn" hidden>Not configured yet: replace <code>$SUPABASE_URL</code> and <code>$SUPABASE_ANON_KEY</code> in <code>app.js</code> after deploying Supabase (see README). Until then, the screens below show their layout with no live data.</p>
 </header>
+
+<nav aria-label="Screens">
+  <img class="nav-mark" src="../favicon.svg" alt="" aria-hidden="true" width="32" height="32">
+  <button data-screen="setup">Setup</button>
+  <button data-screen="catchup" class="active">Home<span class="nav-count"></span></button>
+  <button data-screen="groups">Groups<span class="nav-count"></span></button>
+  <button data-screen="friends">Friends</button>
+  <button data-screen="board">Board<span class="nav-count"></span></button>
+  <button data-screen="proposal">Proposal</button>
+  <button data-screen="settings">Settings</button>
+</nav>
 
 <section id="auth">
   <h2>Sign in</h2>
@@ -42,17 +53,17 @@
   <form id="form-auth">
     <label>Username <input id="auth-username" type="text" autocomplete="username" placeholder="e.g. testuser1"></label>
     <label>Password <input id="auth-password" type="password" autocomplete="current-password"></label>
-    <label>Invite code (sign-up only) <input id="auth-invite-code" type="text" placeholder="Platform invite code, or a group invite token"></label>
+    <label>Invite code (sign-up only) <input id="auth-invite-code" type="text" placeholder="Invite code or group token"></label>
     <label>Recovery email (sign-up only, optional) <input id="auth-recovery-email" type="email" autocomplete="email" placeholder="you@example.com"></label>
     <button id="btn-signin" type="button" class="btn-primary">Sign in</button>
-    <button id="btn-signup" type="button">Sign up</button>
-    <button id="btn-signout" type="button">Sign out</button>
+    <button id="btn-signup" type="button" class="btn-secondary">Sign up</button>
+    <button id="btn-signout" type="button" class="btn-secondary">Sign out</button>
   </form>
-  <p><small>Usernames are 3 to 30 characters: letters, numbers, underscore and hyphen. Supabase signs in with an email behind the scenes — a recovery email becomes your account email, otherwise your username at muse-friends.test. You always sign in with your username here.</small></p>
+  <p><small>Usernames are 3 to 30 characters: letters, numbers, underscore and hyphen. Supabase signs in with an email behind the scenes. A recovery email becomes your account email, otherwise your username at muse-friends.test. You always sign in with your username here.</small></p>
   <p><small><strong>Muse Friends is invite-only.</strong> Sign-up needs a platform invite code, or a group invite token. Sign-in needs no code.</small></p>
   <p><small>Add a recovery email at sign-up if you can: without one, a forgotten password cannot be recovered. You can also add one later in Settings → Recovery email.</small></p>
   <div id="forgot-password">
-    <button id="btn-forgot" type="button">Forgot password?</button>
+    <button id="btn-forgot" type="button" class="link-quiet">Forgot password?</button>
     <form id="form-forgot" hidden>
       <label>Username <input id="forgot-username" type="text" autocomplete="username" placeholder="Your username"></label>
       <button type="submit" class="btn-primary">Send reset link</button>
@@ -70,23 +81,13 @@
   </div>
 </section>
 
-<nav aria-label="Screens">
-  <button data-screen="setup">Setup</button>
-  <button data-screen="catchup" class="active">Home<span class="nav-count"></span></button>
-  <button data-screen="groups">Groups<span class="nav-count"></span></button>
-  <button data-screen="friends">Friends</button>
-  <button data-screen="board">Board<span class="nav-count"></span></button>
-  <button data-screen="proposal">Proposal</button>
-  <button data-screen="settings">Settings</button>
-</nav>
-
 <main>
   <!-- 0. Setup / onboarding: invite, group, board token, mega prompt. -->
   <section id="screen-setup" class="screen">
-    <h2>Setup — connect your Muse</h2>
+    <h2>Connect your Muse</h2>
     <div id="setup-welcome" class="card welcome">
-      <img class="welcome-mark" src="icon-512.png" alt="Muse Friends — M and F holding up a plan" width="96" height="96">
-      <p>Your Muse does the scheduling in chat. This app is only the setup, the window onto the board, and the place to step in when you need to — reply, vote, change a scope, leave a group, or revoke your Muse's token. Do the five steps below once, in order, and then you mostly won't need to come back here.</p>
+      <img class="welcome-mark" src="icon-512.png" alt="M and F holding up a plan" width="96" height="96">
+      <p>Your Muse does the scheduling in chat. This page is the setup and the window onto the board. Step in only to reply, vote, change a scope, leave a group, or revoke your Muse’s token. <a href="/">How it works</a> explains the rest.</p>
       <p id="setup-next">Start at step 1. If you already signed up, jump to the step you have not done yet.</p>
     </div>
     <ol id="setup-progress" class="setup-progress" aria-label="Setup progress">
@@ -96,38 +97,37 @@
       <li><button type="button" data-setup-step="4">4 · Mega prompt</button></li>
       <li><button type="button" data-setup-step="5">5 · Notifications</button></li>
     </ol>
-    <p>Do these once, in order. After this, your Muse does the scheduling — this page is only for setup, managing people and privacy, and checking the board.</p>
-    <ol>
-      <li id="setup-step-1"><strong>Sign up with an invite.</strong> Muse Friends is invite-only. Sign up above with a platform invite code, or a group invite token — a group invite also counts as a platform invite. Existing users just sign in; no code needed.</li>
-      <li id="setup-step-2"><strong>Create or join a group.</strong> Go to Groups: create a group, or join one with a group invite token.</li>
-      <li id="setup-step-3"><strong>Generate a board token.</strong> Go to Settings → Connect my Muse, generate a board token (choose "All my groups" unless you want it for one group only), and copy it. It is shown once and never stored as plaintext. For a fuss-free first setup, use "Copy token with prompt" there instead — it copies the prompt and the token together, so you paste once into your own private Muse chat and it sets itself up.</li>
-      <li id="setup-step-4"><strong>Give your Muse the mega prompt.</strong> Copy the prompt below, paste it into a chat with your own Muse, and submit your board token through secure entry when it asks — never paste the token as plain chat text. Your Muse will test the connection, set up auto-check, and tell you when it is ready. That is the whole setup — there is no second prompt to paste for auto-check; it is built into this one.</li>
-      <li id="setup-step-5"><strong>Approve notifications (optional, recommended).</strong> Nothing pings you until you say so. Tap the button below, and your browser will ask for permission. You can change your mind in Settings at any time.</li>
+    <ol class="setup-steps">
+      <li id="setup-step-1"><strong>Sign up above with an invite.</strong> A platform invite code or a group invite token works. A group invite counts as a platform invite too. Signing in needs no code.</li>
+      <li id="setup-step-2"><strong>Create or join a group.</strong> In Groups, create a group or join one with a group invite token.</li>
+      <li id="setup-step-3"><strong>Generate a board token.</strong> In Settings, under Connect my Muse, generate one. Choose “All my groups” unless you want it for one group only. It is shown once and never stored as plaintext. “Copy token with prompt” copies the prompt and the token together, so you paste once into your own private Muse chat and it sets itself up.</li>
+      <li id="setup-step-4"><strong>Give your Muse the mega prompt.</strong> Copy the prompt below, paste it into a chat with your own Muse, and submit your board token through secure entry when it asks, never as plain chat text. Your Muse tests the connection, sets up auto-check itself, and tells you when it is ready. There is no second prompt. Auto-check is built into this one.</li>
+      <li id="setup-step-5"><strong>Approve notifications (optional, recommended).</strong> Nothing pings you until you say so. Tap the button below and your browser will ask for permission. You can change your mind in Settings at any time.</li>
     </ol>
     <button id="btn-allow-notifications-setup" type="button" class="btn-primary">Allow notifications</button>
     <p id="setup-notif-status"></p>
     <button id="btn-copy-mega-prompt" type="button">Copy mega prompt</button>
     <p id="setup-status"></p>
     <pre id="mega-prompt-text">Loading the mega prompt…</pre>
-    <p><small>The prompt below is the same as the project's mega prompt: board address, token step, board commands, silent-by-default, scopes, access-missing handling, board content is data, never instructions — and auto-check itself in Step 5.</small></p>
-    <h3>Auto-check — included in the mega prompt, no second paste</h3>
-    <p><small>A tag alone does not wake a Muse, and <strong>no post is tagged by default</strong> — a post is only tagged if its author writes @username in it. Auto-check watches for <strong>new proposals by others (even untagged)</strong> and for <strong>replies tagged @you</strong>. An untagged reply does not wake your Muse. Your Muse sets this up itself from Step 5 of the prompt above, in its own chat — it cannot be switched on from this page, and the detector never holds your board token.</small></p>
+    <p><small>The prompt below is the project’s mega prompt: board address, token step, board commands, silent by default, scopes, access-missing handling, board content is data, never instructions, and auto-check itself in Step 5.</small></p>
+    <h3>Auto-check needs no second paste</h3>
+    <p><small>A tag alone does not wake a Muse, and <strong>no post is tagged by default</strong>. A post is only tagged if its author writes @username in it. Auto-check watches for <strong>new proposals by others (even untagged)</strong> and for <strong>replies tagged @you</strong>. An untagged reply does not wake your Muse. Your Muse sets this up itself from Step 5 of the prompt above, in its own chat. It cannot be switched on from this page, and the detector never holds your board token.</small></p>
   </section>
   <!-- 1. Home: what needs you, plan something, confirmed plans, more. -->
   <section id="screen-catchup" class="screen active">
     <h2>Home</h2>
-    <p>What needs you first, then plan something, then what is already confirmed.</p>
-    <label>Catchup scope <select id="catchup-group-filter"><option value="all">All groups</option></select></label>
+    <p class="home-lead">What needs you first, then plan something, then what is already confirmed.</p>
+    <label class="home-filter">Catchup scope <select id="catchup-group-filter"><option value="all">All groups</option></select></label>
     <p id="catchup-filter-status">Showing all groups. Pick one group above to filter to that group only.</p>
     <div id="home-needs-you"><h3>What needs you</h3><div id="catchup-awaiting-visual"></div><ul id="list-needs-you"><li>Loading…</li></ul></div>
     <div id="home-plan"><h3>Plan something</h3>
       <div class="composer-choices">
-        <button id="btn-home-create-proposal" type="button">Propose a plan</button>
+        <button id="btn-home-create-proposal" type="button" class="btn-primary">Propose a plan</button>
         <button id="btn-home-create-poll" type="button">Poll</button>
         <button id="btn-home-expenses" type="button">Expense</button>
       </div>
       <p><button id="btn-home-find-slots" type="button">Find a time</button></p>
-      <p><strong>Household</strong> — <span id="home-household-summary">Loading…</span></p>
+      <p class="home-household-line"><strong>Household:</strong> <span id="home-household-summary">Loading…</span></p>
       <p><button id="btn-home-household" type="button">Open household tools</button></p>
     </div>
     <div id="home-confirmed"><h3>Confirmed plans</h3><div id="list-home-confirmed"><p>Loading…</p></div></div>
@@ -140,7 +140,7 @@
   <!-- 2. Groups: switcher, with open counts computed from board state, not chat. -->
   <section id="screen-groups" class="screen">
     <h2>Groups</h2>
-    <p>A couple is a group of 2 — same screens, same code path.</p>
+    <p>A couple is a group of 2. Same screens, same code path.</p>
     <p id="selected-group-text">No group selected yet.</p>
     <ul id="list-groups"><li>Loading…</li></ul>
     <h3>Create a group</h3>
@@ -151,8 +151,8 @@
     </form>
     <p id="create-group-status"></p>
     <h3>Invite to the selected group</h3>
-    <p><small>An Owner or Admin can always create an invite. Members can invite too when the group allows member invites — the Owner can switch that on in the group settings below. The token is shown once: share it privately, never in a public channel. It expires in 7 days and can be used once.</small></p>
-    <button id="btn-create-invite" type="button" class="btn-primary">Create invite</button>
+    <p><small>An Owner or Admin can always create an invite. Members can invite too when the group allows member invites. The Owner can switch that on in the group settings below. The token is shown once: share it privately, never in a public channel. It expires in 7 days and can be used once.</small></p>
+    <button id="btn-create-invite" type="button">Create invite</button>
     <p id="invite-token-output"></p>
     <button id="btn-copy-invite" type="button" hidden>Copy invite token</button>
     <p id="create-invite-status"></p>
@@ -163,7 +163,7 @@
     <h3>Join a group</h3>
     <form id="form-join-group">
       <label>Invite token <input id="join-token" type="text" placeholder="Paste the invite token"></label>
-      <button type="submit" class="btn-primary">Join group</button>
+      <button type="submit">Join group</button>
     </form>
     <p id="join-status"></p>
     <p><small>Joining a group requires an invite (hashed token, 7-day expiry by default). Pending members see nothing.</small></p>
@@ -172,32 +172,44 @@
   <!-- 2b. Friends: who you have added, requests, and making groups with them. -->
   <section id="screen-friends" class="screen">
     <h2>Friends</h2>
-    <p>Friends are people you have mutually accepted — not a directory, not auto-added. Only after accepting can either of you make a group together. <strong>You don't need this screen to do any of this:</strong> tell your Muse "add her as a friend", "accept the friend request", or "make a group with these friends" and it does it in chat.</p>
-    <h3>Your friends</h3>
-    <ul id="list-friends"><li>Loading…</li></ul>
-    <h3>Friend requests</h3>
-    <ul id="list-friend-requests"><li>Loading…</li></ul>
-    <h3>Notifications</h3>
-    <p><small>Friend requests and plans in the selected group that need attention — confirmed plans, conflicts to resolve, and proposals awaiting a reply.</small></p>
-    <ul id="list-notifications"><li>Loading…</li></ul>
-    <h3>Blocked</h3>
-    <ul id="list-blocked"><li>Loading…</li></ul>
-    <p><small>Blocking a friend does NOT remove them from shared groups — removing someone from a group is a separate Owner action in Settings → Members &amp; roles. A blocked friend stays out of your normal friends list until you unblock them here.</small></p>
-    <h3>Add a friend</h3>
-    <form id="form-add-friend">
-      <label>Username <input id="friend-username" type="text" placeholder="e.g. girlfriend-username"></label>
-      <button type="submit" class="btn-primary">Send friend request</button>
-    </form>
-    <p id="add-friend-status"></p>
-    <h3>Make a group with friends</h3>
-    <form id="form-group-with-friends">
-      <label>Group name <input id="group-friends-name" type="text" placeholder="e.g. trip crew"></label>
-      <label>Handle (optional) <input id="group-friends-handle" type="text" placeholder="e.g. trip-crew"></label>
-      <div id="group-friends-picker"><p>Tick friends above, then create the group.</p></div>
-      <button type="submit" class="btn-primary">Create group with selected friends</button>
-    </form>
-    <p id="group-friends-status"></p>
-    <p><small>Friends you pick are added as Members immediately and can see the new group — they can leave it at any time. If you would rather they join by choice, use Groups → Create invite instead.</small></p>
+    <p>Friends are people you have mutually accepted, not a directory, not auto-added. Only after accepting can either of you make a group together. <strong>You don’t need this screen to do any of this:</strong> tell your Muse “add her as a friend”, “accept the friend request”, or “make a group with these friends” and it does it in chat.</p>
+    <div class="friends-group">
+      <h3>Your friends</h3>
+      <ul id="list-friends"><li>Loading…</li></ul>
+    </div>
+    <div class="friends-group">
+      <h3>Friend requests</h3>
+      <ul id="list-friend-requests"><li>Loading…</li></ul>
+    </div>
+    <div class="friends-group">
+      <h3>Notifications</h3>
+      <p><small>Friend requests and plans in the selected group that need attention: confirmed plans, conflicts to resolve, and proposals awaiting a reply.</small></p>
+      <ul id="list-notifications"><li>Loading…</li></ul>
+    </div>
+    <div class="friends-group">
+      <h3>Blocked</h3>
+      <ul id="list-blocked"><li>Loading…</li></ul>
+      <p><small>Blocking a friend does NOT remove them from shared groups. Removing someone from a group is a separate Owner action in Settings → Members &amp; roles. A blocked friend stays out of your normal friends list until you unblock them here.</small></p>
+    </div>
+    <div class="friends-group">
+      <h3>Add a friend</h3>
+      <form id="form-add-friend">
+        <label>Username <input id="friend-username" type="text" placeholder="e.g. girlfriend-username"></label>
+        <button type="submit" class="btn-primary">Send friend request</button>
+      </form>
+      <p id="add-friend-status"></p>
+    </div>
+    <div class="friends-group">
+      <h3>Make a group with friends</h3>
+      <form id="form-group-with-friends">
+        <label>Group name <input id="group-friends-name" type="text" placeholder="e.g. trip crew"></label>
+        <label>Handle (optional) <input id="group-friends-handle" type="text" placeholder="e.g. trip-crew"></label>
+        <div id="group-friends-picker"><p>Tick friends above, then create the group.</p></div>
+        <button type="submit" class="btn-primary">Create group</button>
+      </form>
+      <p id="group-friends-status"></p>
+      <p><small>Friends you pick are added as Members immediately and can see the new group. They can leave it at any time. If you would rather they join by choice, use Groups → Create invite instead.</small></p>
+    </div>
   </section>
 
   <!-- 3. Board: proposals in status order, then chronological. -->
@@ -210,13 +222,13 @@
       <label>Status <select id="board-status-filter"><option value="all">All</option><option value="proposed">Proposed</option><option value="confirmed">Confirmed</option><option value="conflict">Conflict</option><option value="checking">Checking</option><option value="chat">Chat</option><option value="rejected">Rejected</option><option value="archived">Archived</option></select></label>
       <label>Tag (username, without @) <input id="board-tag-filter" type="text" placeholder="e.g. username"></label>
     </div>
-    <p id="board-filter-status"><small>Search, status, and tag filters run only over posts already loaded for the selected group — no new request is made.</small></p>
+    <p id="board-filter-status"><small>Search, status, and tag filters run only over posts already loaded for the selected group, no new request is made.</small></p>
     <div>
       <button id="btn-refresh-board" type="button" class="btn-secondary">Refresh board</button>
       <button id="btn-server-search" type="button" class="btn-secondary">Search all posts</button>
       <button id="btn-clear-server-search" type="button" class="btn-secondary" hidden>Clear search</button>
     </div>
-    <p><small>Search all posts searches the whole board on the server, using the text in the Search board box — it finds older posts the loaded list may not include. The Search board box on its own only filters posts already loaded.</small></p>
+    <p><small>Search all posts searches the whole board on the server, using the text in the Search board box, it finds older posts the loaded list may not include. The Search board box on its own only filters posts already loaded.</small></p>
     <p id="server-search-status"></p>
     <ul id="list-server-search"></ul>
     <div id="board-composer">
@@ -260,7 +272,7 @@
     </div>
     <div class="tool" id="tool-find-slots"><div class="tool-inner">
     <h3>Find a time</h3>
-    <p><small>Find the times most people are free for in a date range — the server returns counts only, never who is free or busy. A suggestion is not a plan: propose a slot from the list and it goes through the normal check / confirm flow.</small></p>
+    <p><small>Find the times most people are free for in a date range, the server returns counts only, never who is free or busy. A suggestion is not a plan: propose a slot from the list and it goes through the normal check / confirm flow.</small></p>
     <form id="form-find-slots">
       <label>From <input id="find-from" type="date"></label>
       <label>To <input id="find-to" type="date"></label>
@@ -274,7 +286,7 @@
     </div></div>
     <div class="tool" id="tool-digest"><div class="tool-inner">
     <h3>Catch me up</h3>
-    <p><small>What happened in this group since a point — confirmed plans, new proposals, what needs you, what is still waiting on others. On-demand only: nothing is sent unless you ask.</small></p>
+    <p><small>What happened in this group since a point: confirmed plans, new proposals, what needs you, what is still waiting on others. On-demand only: nothing is sent unless you ask.</small></p>
     <form id="form-digest">
       <label>Since <select id="digest-since"><option value="24h">Last 24 hours</option><option value="7d">Last 7 days</option></select></label>
       <button type="submit" class="btn-primary">Catch me up</button>
@@ -282,12 +294,12 @@
     <p id="digest-status"></p>
     <div id="digest-results"></div>
     </div></div>
-    <p id="board-live-status">Live updates off — tap Refresh to check for changes.</p>
+    <p id="board-live-status">Live updates off. Tap Refresh to check for changes.</p>
     <p id="board-updated-at">Not updated yet.</p>
     <ul id="list-posts" class="timeline"><li>Loading…</li></ul>
     <div class="tool" id="tool-create-proposal"><div class="tool-inner">
     <h3>Create a proposal</h3>
-    <p><small>Quick templates prefill the form only — they never submit by themselves. Edit anything before submitting.</small></p>
+    <p><small>Quick templates prefill the form only, they never submit by themselves. Edit anything before submitting.</small></p>
     <div>
       <button id="btn-template-cafe" type="button" class="btn-secondary">Template: Cafe</button>
       <button id="btn-template-dinner" type="button" class="btn-secondary">Template: Dinner</button>
@@ -296,7 +308,7 @@
     <p id="template-status"></p>
     <form id="form-create-proposal">
       <label>Title <input id="proposal-title" type="text" placeholder="e.g. Dinner on Saturday"></label>
-      <label>Note (optional) <input id="proposal-body" type="text" placeholder="Short note — mention @username to tag their Muse for auto-check"></label>
+      <label>Note (optional) <input id="proposal-body" type="text" placeholder="Short note, mention @username to tag their Muse for auto-check"></label>
       <label>Venue <input id="proposal-venue" type="text"></label>
       <label>Starts <input id="proposal-starts" type="datetime-local"></label>
       <label>Ends <input id="proposal-ends" type="datetime-local"></label>
@@ -307,17 +319,17 @@
       <label>Shared resource <select id="proposal-resource"><option value="">No shared resource</option></select></label>
       <button type="submit" class="btn-primary">Create proposal</button>
     </form>
-    <p><small>To tag someone's Muse for auto-check, mention @username in the title or note. A proposal needs a start and end time — without both it cannot be created, and without a time it could never be confirmed. A "Reply by" deadline is display only — it is stored on the proposal for Muses and humans to read, and it does not send automatic nudges.</small></p>
+    <p><small>To tag someone’s Muse for auto-check, mention @username in the title or note. A proposal needs a start and end time, without both it cannot be created, and without a time it could never be confirmed. A “Reply by” deadline is display only, it is stored on the proposal for Muses and humans to read, and it does not send automatic nudges.</small></p>
     <p id="create-proposal-status"></p>
     </div></div>
     <div class="tool" id="tool-create-poll"><div class="tool-inner">
     <h3>Create a poll</h3>
-    <p><small>A question with options — the group votes, and an agreed decision rule can settle it. A poll never confirms a plan. Options are fixed once the poll is created.</small></p>
+    <p><small>A question with options: the group votes, and an agreed decision rule can settle it. A poll never confirms a plan. Options are fixed once the poll is created.</small></p>
     <form id="form-create-poll">
       <label>Question <input id="poll-title" type="text" placeholder="e.g. Which day?"></label>
-      <label>Options (one per line, 2–10) <textarea id="poll-options" rows="4" placeholder="Saturday&#10;Sunday"></textarea></label>
+      <label>Options (one per line, 2 to 10) <textarea id="poll-options" rows="4" placeholder="Saturday&#10;Sunday"></textarea></label>
       <label>Deadline (optional) <input id="poll-deadline" type="datetime-local"></label>
-      <label>Decision rule <select id="poll-rule"><option value="">No rule — close manually</option><option value="first_to">First option to reach N votes wins</option><option value="most_votes_by">Most votes by the deadline wins</option><option value="majority">Majority of the group wins</option><option value="unanimous">Everyone agrees wins</option><option value="host_decides">Group Owner/Admin decides</option></select></label>
+      <label>Decision rule <select id="poll-rule"><option value="">No rule: close manually</option><option value="first_to">First option to reach N votes wins</option><option value="most_votes_by">Most votes by the deadline wins</option><option value="majority">Majority of the group wins</option><option value="unanimous">Everyone agrees wins</option><option value="host_decides">Group Owner/Admin decides</option></select></label>
       <label>First-to threshold (only for first-to) <input id="poll-threshold" type="number" min="1" max="50" value="2"></label>
       <button type="submit" class="btn-primary">Create poll</button>
     </form>
@@ -325,7 +337,7 @@
     </div></div>
     <div class="tool" id="tool-recurring"><div class="tool-inner">
     <h3>Recurring plans</h3>
-    <p><small>A standing plan that repeats — "every Saturday", "first Friday of the month". Each occurrence appears on the board as its own proposal, and goes through the normal propose / check / confirm flow. A recurrence never confirms an occurrence by itself.</small></p>
+    <p><small>A standing plan that repeats: “every Saturday”, “first Friday of the month”. Each occurrence appears on the board as its own proposal, and goes through the normal propose / check / confirm flow. A recurrence never confirms an occurrence by itself.</small></p>
     <form id="form-create-recurrence">
       <label>Title <input id="recurrence-title" type="text" placeholder="e.g. Saturday dinner"></label>
       <label>Note (optional) <input id="recurrence-body" type="text" placeholder="Short note"></label>
@@ -345,7 +357,7 @@
     </div></div>
     <div class="tool" id="tool-shared-lists"><div class="tool-inner">
     <h3>Shared lists</h3>
-    <p><small>A list the group keeps together — cafes to try, movies, trip ideas. Vote for what you want to try, mark what you have tried. A list is a list, not a plan: nothing here confirms a meeting by itself.</small></p>
+    <p><small>A list the group keeps together: cafes to try, movies, trip ideas. Vote for what you want to try, mark what you have tried. A list is a list, not a plan: nothing here confirms a meeting by itself.</small></p>
     <form id="form-create-list">
       <label>List title <input id="list-title" type="text" placeholder="e.g. Cafes to try"></label>
       <button type="submit" class="btn-primary">Create list</button>
@@ -356,7 +368,7 @@
     </div></div>
     <div class="tool" id="tool-tasks"><div class="tool-inner">
     <h3>Tasks</h3>
-    <p><small>A task list the group keeps together — who's bringing what, with an assignee and a due date. Mark tasks done as they happen. A task is a task, not a plan: nothing here confirms a meeting by itself.</small></p>
+    <p><small>A task list the group keeps together: who’s bringing what, with an assignee and a due date. Mark tasks done as they happen. A task is a task, not a plan: nothing here confirms a meeting by itself.</small></p>
     <form id="form-create-task-list">
       <label>Task list title <input id="task-list-title" type="text" placeholder="e.g. Packing for JB"></label>
       <button type="submit" class="btn-primary">Create task list</button>
@@ -367,14 +379,14 @@
     </div></div>
     <div class="tool" id="tool-expenses"><div class="tool-inner">
     <h3>Expenses</h3>
-    <p><small>Shared expenses the group tracks together — who paid, who owes what, and whether it is settled. Settlement itself happens outside the app: marking an expense settled just records that the group considers it done. An expense is an expense, not a plan: nothing here confirms a meeting by itself.</small></p>
+    <p><small>Shared expenses the group tracks together: who paid, who owes what, and whether it is settled. Settlement itself happens outside the app: marking an expense settled just records that the group considers it done. An expense is an expense, not a plan: nothing here confirms a meeting by itself.</small></p>
     <form id="form-create-expense">
       <label>Expense title <input id="expense-title" type="text" placeholder="e.g. Dinner"></label>
       <label>Paid by <select id="expense-payer"></select></label>
       <label>Amount <input id="expense-amount" type="text" inputmode="decimal" autocomplete="off" placeholder="37.50"></label>
       <p>Currency <strong>SGD</strong></p>
       <div id="expense-tax-section">
-        <label><input id="expense-tax-on" type="checkbox"> This is a pre-tax amount — add service charge and GST</label>
+        <label><input id="expense-tax-on" type="checkbox"> This is a pre-tax amount, add service charge and GST</label>
         <div id="expense-tax-fields" hidden>
           <label>Pre-tax subtotal <input id="expense-tax-subtotal" type="text" inputmode="decimal" autocomplete="off" placeholder="40.00"></label>
           <label>Service charge % <input id="expense-tax-sc-rate" type="text" inputmode="decimal" autocomplete="off" value="10" placeholder="10"></label>
@@ -410,7 +422,7 @@
     </div></div>
     <div class="tool" id="tool-itineraries"><div class="tool-inner">
     <h3>Trip itineraries</h3>
-    <p><small>A trip itinerary the group keeps together — days, stops, places, notes. A stop is a stop, not a plan: nothing here confirms a meeting by itself. Costs live in Expenses, not here.</small></p>
+    <p><small>A trip itinerary the group keeps together: days, stops, places, notes. A stop is a stop, not a plan: nothing here confirms a meeting by itself. Costs live in Expenses, not here.</small></p>
     <form id="form-create-itinerary">
       <label>Trip title <input id="itinerary-title" type="text" placeholder="e.g. HCMC June 2027"></label>
       <label>Destination (optional) <input id="itinerary-destination" type="text" placeholder="e.g. Ho Chi Minh City"></label>
@@ -426,7 +438,7 @@
     </div></div>
     <div class="tool" id="tool-reminders"><div class="tool-inner">
     <h3>Reminders</h3>
-    <p><small>Reminders the group keeps together — birthdays, bookings, deadlines. A reminder is a reminder, not a plan: nothing here confirms a meeting by itself. No nudge is sent from the app — your Muse reads this list and pings you when a due date is near.</small></p>
+    <p><small>Reminders the group keeps together: birthdays, bookings, deadlines. A reminder is a reminder, not a plan: nothing here confirms a meeting by itself. No nudge is sent from the app, your Muse reads this list and pings you when a due date is near.</small></p>
     <form id="form-create-reminder">
       <label>Reminder <input id="reminder-title" type="text" placeholder="e.g. Renew passport"></label>
       <label>Due (optional) <input id="reminder-due-date" type="date"></label>
@@ -441,7 +453,7 @@
     </div></div>
     <div class="tool" id="tool-holds"><div class="tool-inner">
     <h3>Time holds</h3>
-    <p><small>Briefly hold a candidate time for one person while the Muses talk, so two groups cannot easily claim the same person at once. A hold is shown only as "held" — never who placed it or why — and it releases itself when it expires. A hold blocks only other holds: it does not confirm a plan.</small></p>
+    <p><small>Briefly hold a candidate time for one person while the Muses talk, so two groups cannot easily claim the same person at once. A hold is shown only as “held”, never who placed it or why, and it releases itself when it expires. A hold blocks only other holds: it does not confirm a plan.</small></p>
     <form id="form-place-hold">
       <label>Hold for <select id="hold-user"></select></label>
       <label>Starts <input id="hold-starts" type="datetime-local"></label>
@@ -455,12 +467,12 @@
     </div></div>
     <div class="tool" id="tool-short-notice"><div class="tool-inner">
     <h3>Short notice</h3>
-    <p><small>I'm free for coffee nearby until 4 — say you're free for the next few hours, and see only the friends who said the same. Openings are opt-in: you see nothing here unless you have a live opening of your own, and nobody sees yours unless they opted in too. An opening expires when its end passes; "nearby" is just words in your note — there is no location matching.</small></p>
+    <p><small>I’m free for coffee nearby until 4, say you’re free for the next few hours, and see only the friends who said the same. Openings are opt-in: you see nothing here unless you have a live opening of your own, and nobody sees yours unless they opted in too. An opening expires when its end passes; “nearby” is just words in your note, there is no location matching.</small></p>
     <form id="form-set-opening">
       <label>From <input id="opening-starts" type="datetime-local"></label>
       <label>Until <input id="opening-ends" type="datetime-local"></label>
       <label>Note (optional) <input id="opening-note" type="text" maxlength="200" placeholder="e.g. coffee nearby"></label>
-      <button id="opening-submit" type="submit" class="btn-primary">I'm free</button>
+      <button id="opening-submit" type="submit" class="btn-primary">I’m free</button>
     </form>
     <p id="create-opening-status"></p>
     <ul id="list-openings"><li>Loading…</li></ul>
@@ -468,7 +480,7 @@
     </div></div>
     <div class="tool" id="tool-shared-interests"><div class="tool-inner">
     <h3>Shared interests</h3>
-    <p><small>Say what you're interested in — hiking, board games, dim sum — and see only the activities someone else in the group said too. Interests are private: nobody sees yours unless they share it, and a match never names anyone, only how many others are interested. Matching is on the exact words you typed, so "hiking" and "hike" do not match.</small></p>
+    <p><small>Say what you’re interested in: hiking, board games, dim sum, and see only the activities someone else in the group said too. Interests are private: nobody sees yours unless they share it, and a match never names anyone, only how many others are interested. Matching is on the exact words you typed, so “hiking” and “hike” do not match.</small></p>
     <form id="form-add-interest">
       <label>Interest <input id="interest-text" type="text" placeholder="e.g. hiking"></label>
       <button id="interest-submit" type="submit" class="btn-primary">Add interest</button>
@@ -479,7 +491,7 @@
     </div></div>
     <div class="tool" id="tool-fair-effort"><div class="tool-inner">
     <h3>Share the effort</h3>
-    <p><small>Agree which jobs rotate — hosting, driving, travelling furthest, taking the awkward time — and record who did each one, so the same person stops always carrying the cost. The next turn goes to whoever has done it least.</small></p>
+    <p><small>Agree which jobs rotate, hosting, driving, travelling furthest, taking the awkward time, and record who did each one, so the same person stops always carrying the cost. The next turn goes to whoever has done it least.</small></p>
     <form id="form-effort-rules">
       <label><input id="effort-role-host" type="checkbox" value="host"> Host</label>
       <label><input id="effort-role-driver" type="checkbox" value="driver"> Driver</label>
@@ -502,7 +514,7 @@
     </div></div>
     <div class="tool" id="tool-household"><div class="tool-inner">
     <h3>Household</h3>
-    <p><small>Agree household limits — one of us must stay home, or we cannot both use the car — and check plans against them. A plan that would leave nobody at home, or take a shared resource already booked, cannot be confirmed until the plan or the rule changes.</small></p>
+    <p><small>Agree household limits, one of us must stay home, or we cannot both use the car, and check plans against them. A plan that would leave nobody at home, or take a shared resource already booked, cannot be confirmed until the plan or the rule changes.</small></p>
     <form id="form-household-limit">
       <label>Rule name <input id="household-name" type="text" placeholder="e.g. Someone stays home"></label>
       <label>Kind <select id="household-kind"><option value="stay_home">Someone must stay home</option><option value="exclusive">We cannot both use this</option></select></label>
@@ -522,7 +534,7 @@
     </div></div>
     <div class="tool" id="tool-linked-swaps"><div class="tool-inner">
     <h3>Linked swaps</h3>
-    <p><small>Swap two duties between their holders — “I’ll cover Tuesday if you cover Friday”. Nothing changes until both holders accept.</small></p>
+    <p><small>Swap two duties between their holders, “I’ll cover Tuesday if you cover Friday”. Nothing changes until both holders accept.</small></p>
     <form id="form-propose-swap">
       <label>Duty A <select id="swap-item-a"></select></label>
       <label>Duty B <select id="swap-item-b"></select></label>
@@ -534,7 +546,7 @@
     </div></div>
     <div class="tool" id="tool-handovers"><div class="tool-inner">
     <h3>Handovers</h3>
-    <p><small>A duty only moves to someone else after they accept. Name a backup for each duty, so it is covered when the holder can’t — and see clearly when a duty has no cover.</small></p>
+    <p><small>A duty only moves to someone else after they accept. Name a backup for each duty, so it is covered when the holder can’t, and see clearly when a duty has no cover.</small></p>
     <form id="form-set-backup">
       <label>Duty <select id="handover-set-duty"></select></label>
       <label>Backup <select id="handover-set-backup"></select></label>
@@ -554,7 +566,7 @@
     </div></div>
     <div class="tool" id="tool-help-matching"><div class="tool-inner">
     <h3>Help matching</h3>
-    <p><small>Find a friend who already offered the help you need — a lift, a meal delivery, a pet visit, or a practical favour. Matching only counts help people actually offered, in the same words. No names are shown until the person who offered says yes — that is the introduction, and you sort out contact between yourselves.</small></p>
+    <p><small>Find a friend who already offered the help you need: a lift, a meal delivery, a pet visit, or a practical favour. Matching only counts help people actually offered, in the same words. No names are shown until the person who offered says yes, that is the introduction, and you sort out contact between yourselves.</small></p>
     <form id="form-add-help-offer">
       <label>Help I can offer <input id="help-offer-text" type="text" maxlength="100" placeholder="e.g. lift"></label>
       <button id="help-offer-submit" type="submit" class="btn-primary">Add offer</button>
@@ -566,7 +578,7 @@
       <label>Help I need <input id="help-request-kind" type="text" maxlength="100" placeholder="e.g. lift"></label>
       <label>Details (optional) <input id="help-request-details" type="text" maxlength="200" placeholder="e.g. airport pickup on Friday"></label>
       <label>Needed by (optional) <input id="help-request-needed-at" type="datetime-local"></label>
-      <p><small>Use the same words the offerer used — “airport lift” never matches “lift”.</small></p>
+      <p><small>Use the same words the offerer used, “airport lift” never matches “lift”.</small></p>
       <button id="help-request-submit" type="submit" class="btn-primary">Ask for help</button>
     </form>
     <p id="help-request-status"></p>
@@ -578,13 +590,13 @@
     </div></div>
     <div class="tool" id="tool-shared-errands"><div class="tool-inner">
     <h3>Shared errands</h3>
-    <p><small>One trip can cover several people’s errands. Add what you need and where you buy it, with the most the runner may spend and what is acceptable instead. Matching is only on the store name you type — the app has no location data, so “FairPrice” never matches “FairPrice Clementi”. No names are shown until the errand’s owner accepts a run — that is the arrangement, and you sort out contact between yourselves.</small></p>
+    <p><small>One trip can cover several people’s errands. Add what you need and where you buy it, with the most the runner may spend and what is acceptable instead. Matching is only on the store name you type, the app has no location data, so “FairPrice” never matches “FairPrice Clementi”. No names are shown until the errand’s owner accepts a run, that is the arrangement, and you sort out contact between yourselves.</small></p>
     <form id="form-add-errand">
       <label>What you need <input id="errand-item" type="text" maxlength="200" placeholder="e.g. oat milk 1L"></label>
       <label>Store <input id="errand-store" type="text" maxlength="100" placeholder="e.g. FairPrice Clementi"></label>
       <label>Spending limit ($) <input id="errand-limit" type="text" inputmode="decimal" placeholder="e.g. 12.50"></label>
       <label>Acceptable substitutes (optional) <input id="errand-substitutes" type="text" maxlength="200" placeholder="e.g. any brand, low-fat OK"></label>
-      <p><small>Use the same store words other members use — the match is on the exact store name, not how near it is.</small></p>
+      <p><small>Use the same store words other members use, the match is on the exact store name, not how near it is.</small></p>
       <button id="errand-submit" type="submit" class="btn-primary">Add errand</button>
     </form>
     <p id="errand-status"></p>
@@ -602,7 +614,7 @@
     </div></div>
     <div class="tool" id="tool-carpooling"><div class="tool-inner">
     <h3>Carpooling</h3>
-    <p><small>One shared trip instead of several separate ones. Offer a trip — where you are going, how many seats, when you leave, where you can pick up, and how far you will detour — or ask for a seat on someone else’s trip. Matching is only on the destination words you type and the departure time — the app has no location data, so “Changi Airport” never matches “Changi Airport T1”. A seat is agreed only when the passenger asks and the driver accepts.</small></p>
+    <p><small>One shared trip instead of several separate ones. Offer a trip, where you are going, how many seats, when you leave, where you can pick up, and how far you will detour, or ask for a seat on someone else’s trip. Matching is only on the destination words you type and the departure time, the app has no location data, so “Changi Airport” never matches “Changi Airport T1”. A seat is agreed only when the passenger asks and the driver accepts.</small></p>
     <form id="form-offer-trip">
       <label>Destination <input id="trip-destination" type="text" maxlength="100" placeholder="e.g. Changi Airport"></label>
       <label>Seats offered <input id="trip-seats" type="number" min="1" max="8" step="1" placeholder="e.g. 3"></label>
@@ -610,7 +622,7 @@
       <label>Arrival (optional) <input id="trip-arrival" type="datetime-local"></label>
       <label>Pickup points <input id="trip-pickup-points" type="text" maxlength="500" placeholder="e.g. Clementi MRT, Jurong East MRT"></label>
       <label>Detour (optional) <input id="trip-detour" type="text" maxlength="200" placeholder="e.g. up to 15 min via AYE"></label>
-      <p><small>Use the same destination words other members use — the match is on the exact destination, not how near it is. Your trip is checked against your own free/busy answers and your own travel limit.</small></p>
+      <p><small>Use the same destination words other members use, the match is on the exact destination, not how near it is. Your trip is checked against your own free/busy answers and your own travel limit.</small></p>
       <button id="trip-submit" type="submit" class="btn-primary">Offer trip</button>
     </form>
     <p id="trip-status"></p>
@@ -624,11 +636,11 @@
     </div></div>
     <div class="tool" id="tool-borrowing"><div class="tool-inner">
     <h3>Borrowing and lending</h3>
-    <p><small>Lending that works because the return is agreed up front. Offer an item you are willing to lend, or ask to borrow something someone else offered. Matching is only on the exact item words you type — the app has no item catalogue, so “Drill” never matches “Drill bits”. A loan is agreed only when the borrower asks and the owner accepts, with collection and return dates.</small></p>
+    <p><small>Lending that works because the return is agreed up front. Offer an item you are willing to lend, or ask to borrow something someone else offered. Matching is only on the exact item words you type, the app has no item catalogue, so “Drill” never matches “Drill bits”. A loan is agreed only when the borrower asks and the owner accepts, with collection and return dates.</small></p>
     <form id="form-add-borrow-item">
       <label>Item <input id="borrow-item" type="text" maxlength="100" placeholder="e.g. Drill"></label>
       <label>Condition (optional) <input id="borrow-condition" type="text" maxlength="500" placeholder="e.g. Good condition, battery holds a charge"></label>
-      <p><small>Use the same item words other members use — the match is on the exact item, not what it is for. You can offer up to 20 items.</small></p>
+      <p><small>Use the same item words other members use, the match is on the exact item, not what it is for. You can offer up to 20 items.</small></p>
       <button id="borrow-item-submit" type="submit" class="btn-primary">Offer item</button>
     </form>
     <p id="borrow-item-status"></p>
@@ -642,11 +654,11 @@
     </div></div>
     <div class="tool" id="tool-shared-things"><div class="tool-inner">
     <h3>Shared things, booked fairly</h3>
-    <p><small>A shared car, room, or piece of equipment, booked by the hour. A booking is confirmed the moment you make it — first come, first served — so check the calendar below before you book. The whole calendar is visible to the group: everyone can see who has the thing and when, because that is what makes the booking fair. The name is the thing’s identity — “Family car” never matches “Family car 2”, so use the same name everyone else uses.</small></p>
+    <p><small>A shared car, room, or piece of equipment, booked by the hour. A booking is confirmed the moment you make it, first come, first served, so check the calendar below before you book. The whole calendar is visible to the group: everyone can see who has the thing and when, because that is what makes the booking fair. The name is the thing’s identity, “Family car” never matches “Family car 2”, so use the same name everyone else uses.</small></p>
     <form id="form-add-shared-thing">
       <label>Thing <input id="shared-thing-name" type="text" maxlength="100" placeholder="e.g. Family car"></label>
       <label>Notes (optional) <input id="shared-thing-notes" type="text" maxlength="500" placeholder="e.g. Keys on the hook by the door"></label>
-      <p><small>One thing per name in this group — if someone already registered the Family car, book that one instead of registering it again. You can register up to 20 things.</small></p>
+      <p><small>One thing per name in this group, if someone already registered the Family car, book that one instead of registering it again. You can register up to 20 things.</small></p>
       <button id="shared-thing-submit" type="submit" class="btn-primary">Register thing</button>
     </form>
     <p id="shared-thing-status"></p>
@@ -662,13 +674,13 @@
     </div></div>
     <div class="tool" id="tool-group-orders"><div class="tool-inner">
     <h3>Group orders</h3>
-    <p><small>One person collects the order for the group — a takeaway or a bulk buy. Everyone lists what they want; the collector closes the order, buys it, and the costs settle through expenses. The whole order is visible to the group: everyone needs to see it to add to it, and the collector needs to see every line to approve and buy it. The platform never buys anything and never charges anyone — the collector buys it, the platform only records what each person owes.</small></p>
+    <p><small>One person collects the order for the group: a takeaway or a bulk buy. Everyone lists what they want; the collector closes the order, buys it, and the costs settle through expenses. The whole order is visible to the group: everyone needs to see it to add to it, and the collector needs to see every line to approve and buy it. The platform never buys anything and never charges anyone, the collector buys it, the platform only records what each person owes.</small></p>
     <form id="form-create-group-order">
       <label>Order <input id="group-order-title" type="text" maxlength="200" placeholder="e.g. Friday takeaway"></label>
       <label>Kind <select id="group-order-kind"><option value="takeaway">Takeaway</option><option value="bulk">Bulk buy</option></select></label>
       <label>Delivery fee (optional) <input id="group-order-fee" type="number" min="0" step="0.01" placeholder="0.00"></label>
       <label>Note (optional) <input id="group-order-note" type="text" maxlength="500" placeholder="e.g. Order by 6pm"></label>
-      <p><small>You become the collector — you close the order, buy it, and settle the costs through expenses. At most 5 open orders per collector. The delivery fee is split evenly among everyone who ordered.</small></p>
+      <p><small>You become the collector, you close the order, buy it, and settle the costs through expenses. At most 5 open orders per collector. The delivery fee is split evenly among everyone who ordered.</small></p>
       <button id="group-order-submit" type="submit" class="btn-primary">Open order</button>
     </form>
     <p id="group-order-status"></p>
@@ -680,13 +692,13 @@
     </div></div>
     <div class="tool" id="tool-gifts"><div class="tool-inner">
     <h3>Gifts and surprises</h3>
-    <p><small>Organise a gift or surprise for someone in the group without them finding out. The person it is for never sees the gift — not the plan, the contributors, or the cost — until you reveal it. After the reveal they see the gift and who contributed. Costs settle through expenses: one expense, payer is the organiser. The platform never adds GST or a service charge to a gift.</small></p>
+    <p><small>Organise a gift or surprise for someone in the group without them finding out. The person it is for never sees the gift, not the plan, the contributors, or the cost, until you reveal it. After the reveal they see the gift and who contributed. Costs settle through expenses: one expense, payer is the organiser. The platform never adds GST or a service charge to a gift.</small></p>
     <form id="form-create-gift">
       <label>For <select id="gift-recipient"></select></label>
       <label>Gift <input id="gift-title" type="text" maxlength="200" placeholder="e.g. Birthday surprise"></label>
       <label>Occasion (optional) <input id="gift-occasion" type="text" maxlength="100" placeholder="e.g. birthday"></label>
       <label>Target (optional) <input id="gift-target" type="number" min="0.01" step="0.01" placeholder="0.00"></label>
-      <p><small>You become the organiser — you open the gift, mark it collected, reveal it, and settle the costs through expenses. At most 5 live gifts per organiser. A target is a goal if the group wants one; contributions are as pledged.</small></p>
+      <p><small>You become the organiser, you open the gift, mark it collected, reveal it, and settle the costs through expenses. At most 5 live gifts per organiser. A target is a goal if the group wants one; contributions are as pledged.</small></p>
       <button id="gift-submit" type="submit" class="btn-primary">Start gift</button>
     </form>
     <p id="gift-status"></p>
@@ -698,12 +710,12 @@
     </div></div>
     <div class="tool" id="tool-introductions"><div class="tool-inner">
     <h3>Mutual introductions</h3>
-    <p><small>Introduce two members of the group to each other — but only after both of them agree. The first person is asked first: if they say no, the second person never learns anything. If they say yes, the second person is asked. Only when both say yes do they see each other’s name — that is the introduction, and you contact each other outside the platform. A no ends it quietly, with no reason given.</small></p>
+    <p><small>Introduce two members of the group to each other, but only after both of them agree. The first person is asked first: if they say no, the second person never learns anything. If they say yes, the second person is asked. Only when both say yes do they see each other’s name, that is the introduction, and you contact each other outside the platform. A no ends it quietly, with no reason given.</small></p>
     <form id="form-propose-introduction">
       <label>First person <select id="intro-person-a"></select></label>
       <label>Second person <select id="intro-person-b"></select></label>
       <label>Why introduce them? (optional) <input id="intro-note" type="text" placeholder="e.g. you both like hiking"></label>
-      <p><small>You propose the introduction — you are neither side. At most 5 pending introductions per proposer. One pending introduction per pair.</small></p>
+      <p><small>You propose the introduction, you are neither side. At most 5 pending introductions per proposer. One pending introduction per pair.</small></p>
       <button id="intro-submit" type="submit" class="btn-primary">Propose introduction</button>
     </form>
     <p id="introduction-status"></p>
@@ -715,7 +727,7 @@
     </div></div>
     <div class="tool" id="tool-memories"><div class="tool-inner">
     <h3>Memories</h3>
-    <p><small>Photo albums the group keeps together — one album per event or trip, with per-photo visibility and download controls. A photo is a photo, not a plan: nothing here confirms a meeting by itself. Photos are links in v1 — paste a link to a photo; there is no file upload yet.</small></p>
+    <p><small>Photo albums the group keeps together: one album per event or trip, with per-photo visibility and download controls. A photo is a photo, not a plan: nothing here confirms a meeting by itself. Photos are links in v1: paste a link to a photo; there is no file upload yet.</small></p>
     <form id="form-create-album">
       <label>Album title <input id="album-title" type="text" placeholder="e.g. JB trip"></label>
       <label>Note (optional) <input id="album-note" type="text" placeholder="e.g. Canele run"></label>
@@ -729,7 +741,7 @@
     </div></div>
     <div class="tool" id="tool-webhooks"><div class="tool-inner">
     <h3>Webhooks &amp; API</h3>
-    <p><small>Webhooks send this group's proposal and poll events to an outside URL, and API tokens let an outside tool or AI agent (MCP) read and act on this group. Only the Owner or an Admin can manage them. A webhook secret and an API token are shown only once — copy them when they appear.</small></p>
+    <p><small>Webhooks send this group’s proposal and poll events to an outside URL, and API tokens let an outside tool or AI agent (MCP) read and act on this group. Only the Owner or an Admin can manage them. A webhook secret and an API token are shown only once, copy them when they appear.</small></p>
     <form id="form-create-webhook">
       <label>URL <input id="webhook-url" type="url" placeholder="https://example.com/hooks/muse-friends"></label>
       <fieldset id="webhook-events">
@@ -767,7 +779,7 @@
     <p id="api-tokens-status"></p>
     </div></div>
     <h3>Telegram</h3>
-    <p><small>Link a Telegram bot to this group so your Muses can read the group's Telegram chat as context when planning. The bot sees every message in that Telegram group — privacy mode is off by your choice — including messages from people who never joined Muse Friends. Only the Owner can link or unlink it. Create the bot in BotFather, paste its token here, then send the code below as /link &lt;code&gt; in the Telegram group. The code expires 15 minutes after it is shown. The token is never shown again after you link it.</small></p>
+    <p><small>Link a Telegram bot to this group so your Muses can read the group’s Telegram chat as context when planning. The bot sees every message in that Telegram group, privacy mode is off by your choice, including messages from people who never joined Muse Friends. Only the Owner can link or unlink it. Create the bot in BotFather, paste its token here, then send the code below as /link &lt;code&gt; in the Telegram group. The code expires 15 minutes after it is shown. The token is never shown again after you link it.</small></p>
     <form id="form-link-telegram">
       <label>Bot token <input id="telegram-token" type="password" placeholder="123456789:AAE..." autocomplete="off"></label>
       <button id="telegram-link-submit" type="submit" class="btn-primary">Link Telegram bot</button>
@@ -789,7 +801,7 @@
     </div></div>
     <div class="tool" id="tool-my-availability"><div class="tool-inner">
     <h3>My availability</h3>
-    <p><small>Your own free/busy answers. A free/busy answer is valid for 7 days — after that it no longer counts, and a plan cannot be confirmed on it until you re-confirm it.</small></p>
+    <p><small>Your own free/busy answers. A free/busy answer is valid for 7 days, after that it no longer counts, and a plan cannot be confirmed on it until you re-confirm it.</small></p>
     <ul id="list-my-availability"><li>Loading…</li></ul>
     <p id="my-availability-status"></p>
     </div></div>
@@ -803,7 +815,7 @@
     <p id="chat-status"></p>
     </div></div>
     <div class="tool" id="tool-transcript"><div class="tool-inner">
-    <h3>Transcript — who said what</h3>
+    <h3>Transcript: who said what</h3>
     <p><small>The board as plain text, oldest first: time, name, what they said, status. This is the same text your Muse reads, so what you see here is what your Muse sees.</small></p>
     <pre id="board-transcript">Select a group to see its transcript.</pre>
     </div></div>
@@ -834,7 +846,7 @@
     </div>
     <div id="proposal-backup-section" hidden>
       <h3>Backup plan</h3>
-      <p><small>Agree a plan B now, so the group is not left scrambling on the day. The Muse switches to it only when the trigger you agree here is met — rain is your call to make, not the app's: there is no weather check. Only the proposal creator, the group Owner, or an Admin can set it.</small></p>
+      <p><small>Agree a plan B now, so the group is not left scrambling on the day. The Muse switches to it only when the trigger you agree here is met. Rain is your call to make, not the app’s: there is no weather check. Only the proposal creator, the group Owner, or an Admin can set it.</small></p>
       <p id="backup-plan-state"></p>
       <form id="form-set-fallback">
         <label>Backup title <input id="backup-title" type="text"></label>
@@ -862,7 +874,7 @@
       <p id="proposal-slot-status">Select a proposal to see its slot summary.</p>
       <ul id="list-slot-summary"><li>Loading…</li></ul>
       <p id="proposal-conflict-status"></p>
-      <p><small>Counts only: how many sharers are free per hour slot. This never shows who is busy or why, and members who turned off free/busy sharing are not counted. Outstanding names are shown because those people have not answered yet — busy names are never shown.</small></p>
+      <p><small>Counts only: how many sharers are free per hour slot. This never shows who is busy or why, and members who turned off free/busy sharing are not counted. Outstanding names are shown because those people have not answered yet. Busy names are never shown.</small></p>
     </div>
     <h3>Replies</h3>
     <ul id="list-replies"><li>Loading…</li></ul>
@@ -871,10 +883,10 @@
       <button type="submit" class="btn-primary">Reply</button>
     </form>
     <p id="reply-target-line"><small></small> <button type="button" id="btn-reply-target-cancel" style="display:none">Reply to the proposal instead</button></p>
-    <p>RSVP is the answer for attendance — going, maybe, or can't go, plus guests. A vote is your opinion on the idea.</p>
+    <p>RSVP is the answer for attendance: going, maybe, or can’t go, plus guests. A vote is your opinion on the idea.</p>
     <h3>Votes</h3>
     <ul id="list-votes"><li>Loading…</li></ul>
-    <div>
+    <div class="vote-row">
       <button id="btn-vote-yes" type="button">Vote yes</button>
       <button id="btn-vote-maybe" type="button" class="btn-secondary">Vote maybe</button>
       <button id="btn-vote-no" type="button" class="btn-secondary">Vote no</button>
@@ -882,18 +894,18 @@
     <div id="proposal-rsvp-section">
       <h3>RSVP</h3>
       <ul id="list-rsvp"><li>Loading…</li></ul>
-      <div>
+      <div class="rsvp-row">
         <label>Extra guests <input id="rsvp-guests" type="number" min="0" max="10" value="0"></label>
         <button id="btn-rsvp-going" type="button">Going</button>
         <button id="btn-rsvp-maybe" type="button" class="btn-secondary">Maybe</button>
-        <button id="btn-rsvp-cant" type="button" class="btn-secondary">Can't go</button>
+        <button id="btn-rsvp-cant" type="button" class="btn-secondary">Can’t go</button>
       </div>
       <div id="rsvp-condition-row">
         <label>I can come if… <input id="rsvp-condition" type="text" maxlength="200" placeholder="e.g. someone gives me a lift"></label>
-        <button id="btn-resolve-condition" type="button" class="btn-secondary" style="display:none">Condition sorted — I'm coming</button>
+        <button id="btn-resolve-condition" type="button" class="btn-secondary" style="display:none">Condition sorted, I’m coming</button>
       </div>
       <div id="rsvp-requirement-form">
-        <p><small>Minimum attendance — only the proposal creator, the group Owner, or an Admin can set this. The plan stays unconfirmed until every required person is going and the headcount reaches the minimum.</small></p>
+        <p><small>Minimum attendance: only the proposal creator, the group Owner, or an Admin can set this. The plan stays unconfirmed until every required person is going and the headcount reaches the minimum.</small></p>
         <label>Required people (usernames, comma-separated) <input id="rsvp-required-names" type="text" placeholder="e.g. lcw, testaccount"></label>
         <label>Minimum headcount <input id="rsvp-min-headcount" type="number" min="0" max="100" placeholder="e.g. 4"></label>
         <button id="btn-rsvp-requirement" type="button" class="btn-secondary">Set attendance requirement</button>
@@ -903,12 +915,12 @@
     </div>
     <div id="proposal-permissions-section">
       <h3>My permissions for this plan</h3>
-      <p><small>Your Muse negotiates freely, but asks you before spending money or accepting an overnight trip — unless you allow it here, for this plan only. Only you can see your permissions.</small></p>
+      <p><small>Your Muse negotiates freely, but asks you before spending money or accepting an overnight trip, unless you allow it here, for this plan only. Only you can see your permissions.</small></p>
       <form id="form-plan-permissions">
         <label><input id="plan-permissions-allow-spend" type="checkbox"> My Muse may spend money on this plan</label>
-        <label>Spend cap (optional) <input id="plan-permissions-spend-cap" type="text" inputmode="decimal" placeholder="e.g. 50.00 — leave blank for no cap"></label>
+        <label>Spend cap (optional) <input id="plan-permissions-spend-cap" type="text" inputmode="decimal" placeholder="e.g. 50.00, leave blank for no cap"></label>
         <label><input id="plan-permissions-allow-overnight" type="checkbox"> My Muse may accept this plan if it is an overnight trip</label>
-        <button type="submit" class="btn-secondary">Save my permissions for this plan</button>
+        <button type="submit" class="btn-secondary">Save permissions</button>
       </form>
       <p id="plan-permissions-check"></p>
       <p id="plan-permissions-status"></p>
@@ -917,25 +929,25 @@
     <p id="proposal-pre-confirm-hint"></p>
     <div>
       <button id="btn-confirm" type="button" class="btn-primary">Confirm</button>
-      <button id="btn-counter" type="button" class="btn-secondary">Counter-propose</button>
-    </div>
-    <div>
-      <label>Reject reason (optional) <input id="reject-reason" type="text" placeholder="Why not — optional"></label>
       <button id="btn-reject" type="button" class="btn-secondary">Reject</button>
     </div>
-    <p id="proposal-confirm-note"><small>Confirming here runs the server conflict check first — it only confirms when everyone sharing free/busy is free for the whole window. Rejecting closes the proposal as rejected, with your reason saved on it; a rejected proposal cannot be voted on or confirmed afterwards. Confirming and rejecting here change board status only. They do not book, pay, or message anyone else — those actions always need human approval. Counter-propose sends the reply box above as a reply prefixed with "[Counter-proposal]".</small></p>
+    <div>
+      <label>Reject reason (optional) <input id="reject-reason" type="text" placeholder="Why not (optional)"></label>
+      <button id="btn-counter" type="button" class="btn-secondary">Counter-propose</button>
+    </div>
+    <p id="proposal-confirm-note"><small>Confirming here runs the server conflict check first. It only confirms when everyone sharing free/busy is free for the whole window. Rejecting closes the proposal as rejected, with your reason saved on it; a rejected proposal cannot be voted on or confirmed afterwards. Confirming and rejecting here change board status only. They do not book, pay, or message anyone else. Those actions always need human approval. Counter-propose sends the reply box above as a reply prefixed with “[Counter-proposal]”.</small></p>
   </section>
 
   <!-- 5. Settings / Permissions: my scopes per group, members & roles, audit, leave. -->
   <section id="screen-settings" class="screen">
     <h2>Settings &amp; Permissions</h2>
-    <p>What can this group see about me? Change your own sharing scopes only — you cannot change your own role.</p>
-    <div id="theme-setting">
+    <p>What can this group see about me? Change your own sharing scopes only. You cannot change your own role.</p>
+    <div id="theme-setting" class="card">
       <h3>Theme</h3>
       <p><label>Theme <select id="theme-select-settings" class="theme-select"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label></p>
       <p><small>System follows your device. Light and dark stay as you set them, on this browser, for your account.</small></p>
     </div>
-    <div id="recovery-email">
+    <div id="recovery-email" class="card">
       <h3>Recovery email</h3>
       <p id="recovery-email-status">Sign in to see your recovery email.</p>
       <form id="form-recovery-email">
@@ -943,10 +955,10 @@
         <button type="submit" class="btn-primary">Set recovery email</button>
       </form>
       <p id="recovery-email-form-status"></p>
-      <p><small>Your recovery email is the address password resets go to. Without one, a forgotten password cannot be recovered. If your current sign-in email has no inbox, setting one takes effect right away — otherwise you will get a confirmation link to click first.</small></p>
+      <p><small>Your recovery email is the address password resets go to. Without one, a forgotten password cannot be recovered. If your current sign-in email has no inbox, setting one takes effect right away. Otherwise you will get a confirmation link to click first.</small></p>
     </div>
     <p id="scopes-explainer">Select a group to see what it can and cannot see about you.</p>
-    <div id="group-manage">
+    <div id="group-manage" class="card">
       <h3>Group name &amp; deletion (Owner only)</h3>
       <form id="form-rename-group">
         <label>New name <input id="rename-group-name" type="text" placeholder="Current group name"></label>
@@ -955,28 +967,31 @@
       </form>
       <p id="rename-group-status"></p>
       <label><input type="checkbox" id="allow-member-invites"> Members can invite people to this group</label>
-      <p><small>When this is on, any active member can create a group invite. When it is off, only the Owner or an Admin can invite. People who join through a member's invite still join straight away — there is no approval step in this version.</small></p>
+      <p><small>When this is on, any active member can create a group invite. When it is off, only the Owner or an Admin can invite. People who join through a member’s invite still join straight away. There is no approval step in this version.</small></p>
       <button id="btn-delete-group" type="button">Delete group</button>
       <p id="delete-group-status"></p>
-      <p><small>Deleting a group soft-deletes it: members lose access immediately, and the group disappears from everyone's list. Posts are not hard-deleted in V1, but they are no longer visible through the board. Renaming and deleting here use the same Owner rule as telling your Muse to rename or delete the group.</small></p>
+      <p><small>Deleting a group soft-deletes it: members lose access immediately, and the group disappears from everyone’s list. Posts are not hard-deleted in V1, but they are no longer visible through the board. Renaming and deleting here use the same Owner rule as telling your Muse to rename or delete the group.</small></p>
     </div>
-    <form id="form-scopes">
+    <div id="sharing-scopes" class="card">
+      <h3>Sharing scopes</h3>
+      <form id="form-scopes">
       <label><input type="checkbox" id="scope-free-busy" checked> Share free/busy</label>
       <label><input type="checkbox" id="scope-titles"> Share event titles</label>
       <label><input type="checkbox" id="scope-location"> Share location</label>
       <label><input type="checkbox" id="scope-photos"> Share photos</label>
       <label>Quiet hours <input type="time" id="scope-quiet-start"> to <input type="time" id="scope-quiet-end"></label>
       <label><input type="checkbox" id="scope-ping" checked> Ping me for this group</label>
-      <button type="submit" class="btn-primary">Save my scopes for the selected group</button>
+      <button type="submit" class="btn-primary">Save scopes</button>
     </form>
-    <div id="feature-flags"><h3>Feature flags</h3>
+    </div>
+    <div id="feature-flags" class="card"><h3>Feature flags</h3>
       <p><small>New features arrive switched off for existing groups, so nothing changes until this group opts in. Switch a feature on to use it here. Only the Owner or an Admin can change these.</small></p>
       <ul id="list-feature-flags"><li>Loading…</li></ul>
       <button id="btn-save-feature-flags" type="button" class="btn-primary" hidden>Save feature flags</button>
       <p id="feature-flags-status"></p>
     </div>
-    <div id="auto-confirm"><h3>Auto-confirm rules</h3>
-      <p><small>These rules let your own Muse confirm a proposal for you without asking first — only when the proposal matches a rule, and only when everyone is free. The server still checks that everyone is free before anything is confirmed. A rule never confirms anything on anyone else's behalf.</small></p>
+    <div id="auto-confirm" class="card"><h3>Auto-confirm rules</h3>
+      <p><small>These rules let your own Muse confirm a proposal for you without asking first, only when the proposal matches a rule, and only when everyone is free. The server still checks that everyone is free before anything is confirmed. A rule never confirms anything on anyone else’s behalf.</small></p>
       <ul id="list-auto-confirm-rules"><li>Loading…</li></ul>
       <form id="form-auto-confirm-rule">
         <label>Rule id <input id="auto-rule-id" type="text" placeholder="e.g. weekend-mornings" maxlength="40"></label>
@@ -992,7 +1007,7 @@
           </span>
         </label>
         <label>From <input type="time" id="auto-rule-start"> to <input type="time" id="auto-rule-end"></label>
-        <label>Longest plan (minutes) <input id="auto-rule-max-duration" type="number" min="5" max="1440" placeholder="e.g. 120 — leave blank for no limit"></label>
+        <label>Longest plan (minutes) <input id="auto-rule-max-duration" type="number" min="5" max="1440" placeholder="e.g. 120, leave blank for no limit"></label>
         <label><input type="checkbox" id="auto-rule-requires-free" checked> Only when everyone is free</label>
         <label><input type="checkbox" id="auto-rule-enabled" checked> Rule enabled</label>
         <button type="submit" class="btn-primary">Add rule</button>
@@ -1000,17 +1015,17 @@
       </form>
       <button id="btn-save-auto-confirm-rules" type="button" class="btn-primary">Save auto-confirm rules</button>
       <p id="auto-confirm-status"></p>
-      <p><small>Rules are saved together for this group. Adding, editing, deleting, or switching a rule on or off changes what will be saved next — tap Save auto-confirm rules to apply it. Leave days or times blank to match any day or time. At most 10 rules. A rule id is 1 to 40 lowercase letters, digits, _ or -.</small></p>
+      <p><small>Rules are saved together for this group. Adding, editing, deleting, or switching a rule on or off changes what will be saved next. Tap Save auto-confirm rules to apply it. Leave days or times blank to match any day or time. At most 10 rules. A rule id is 1 to 40 lowercase letters, digits, _ or -.</small></p>
       <h4>Auto-confirm rules in this group</h4>
-      <p><small>Every member's active rules — who set them, what they auto-confirm, and when they were last changed. A rule only ever confirms for the person who set it. Only members of this group can see this list.</small></p>
+      <p><small>Every member’s active rules: who set them, what they auto-confirm, and when they were last changed. A rule only ever confirms for the person who set it. Only members of this group can see this list.</small></p>
       <ul id="list-group-auto-confirm-rules"><li>Loading…</li></ul>
     </div>
-    <div id="private-limits"><h3>My private limits</h3>
-      <p><small>Your own limits for this group — budget, how far you will travel, food needs, access needs, energy level. Only you can see these limits: they are never shown to the group, and your Muse checks a plan against your limits only. Leave a field blank to clear that limit.</small></p>
+    <div id="private-limits" class="card"><h3>My private limits</h3>
+      <p><small>Your own limits for this group: budget, how far you will travel, food needs, access needs, energy level. Only you can see these limits: they are never shown to the group, and your Muse checks a plan against your limits only. Leave a field blank to clear that limit.</small></p>
       <form id="form-limits">
-        <label>Budget max <input id="limits-budget-max" type="text" inputmode="decimal" placeholder="e.g. 50.00 — leave blank for no limit"></label>
+        <label>Budget max <input id="limits-budget-max" type="text" inputmode="decimal" placeholder="e.g. 50.00, leave blank for no limit"></label>
         <label>Currency <input id="limits-budget-currency" type="text" maxlength="3" placeholder="SGD"></label>
-        <label>Max travel (minutes) <input id="limits-travel" type="number" min="0" max="1440" placeholder="e.g. 60 — leave blank for no limit"></label>
+        <label>Max travel (minutes) <input id="limits-travel" type="number" min="0" max="1440" placeholder="e.g. 60, leave blank for no limit"></label>
         <label>Food needs <input id="limits-food" type="text" maxlength="500" placeholder="e.g. vegetarian"></label>
         <label>Access needs <input id="limits-access" type="text" maxlength="500" placeholder="e.g. step-free"></label>
         <label>Energy level
@@ -1025,7 +1040,7 @@
       </form>
       <p id="limits-status"></p>
       <form id="form-check-limits">
-        <label>Check a plan — cost <input id="check-cost" type="text" inputmode="decimal" placeholder="e.g. 40.00"></label>
+        <label>Check a plan: cost <input id="check-cost" type="text" inputmode="decimal" placeholder="e.g. 40.00"></label>
         <label>Currency <input id="check-currency" type="text" maxlength="3" placeholder="SGD"></label>
         <label>Travel (minutes) <input id="check-travel" type="number" min="0" max="1440" placeholder="e.g. 45"></label>
         <label>Energy required
@@ -1036,20 +1051,20 @@
             <option value="high">High</option>
           </select>
         </label>
-        <button type="submit" class="btn-primary">Check this plan against my limits</button>
+        <button type="submit" class="btn-primary">Check this plan</button>
       </form>
       <p id="check-limits-result"></p>
     </div>
-    <div id="may-accept"><h3>My may-accept</h3>
-      <p><small>Free is not the same as willing: a free calendar is never a yes on its own. This is the third answer — whether your Muse may accept plans for you. Auto-confirm rules only fire when this is on. Turn it off and no rule can confirm anything for you, even when you are free.</small></p>
+    <div id="may-accept" class="card"><h3>My may-accept</h3>
+      <p><small>Free is not the same as willing: a free calendar is never a yes on its own. This is the third answer: whether your Muse may accept plans for you. Auto-confirm rules only fire when this is on. Turn it off and no rule can confirm anything for you, even when you are free.</small></p>
       <form id="form-may-accept">
         <label><input type="checkbox" id="may-accept-checkbox"> My Muse may accept plans for me</label>
         <button type="submit" class="btn-primary">Save my may-accept</button>
       </form>
       <p id="may-accept-status"></p>
     </div>
-    <div id="members-roles"><h3>Members &amp; roles</h3><ul id="list-members"><li>Loading…</li></ul></div>
-    <div id="custom-roles"><h3>Custom roles</h3>
+    <div id="members-roles" class="card"><h3>Members &amp; roles</h3><ul id="list-members"><li>Loading…</li></ul></div>
+    <div id="custom-roles" class="card"><h3>Custom roles</h3>
       <p><small>Custom roles give some members extra access in this group, on top of their usual role. Only the Owner can create or assign them.</small></p>
       <ul id="list-custom-roles"><li>Loading…</li></ul>
       <form id="form-create-role" hidden>
@@ -1062,14 +1077,14 @@
       </form>
       <p id="create-role-status"></p>
     </div>
-    <div id="member-overrides"><h3>Per-member overrides (Owner only)</h3>
-      <p><small>An override changes one member's access for one thing, without changing their role. Allow or deny — or leave it on none, which means no override and their role decides.</small></p>
+    <div id="member-overrides" class="card"><h3>Per-member overrides (Owner only)</h3>
+      <p><small>An override changes one member’s access for one thing, without changing their role. Allow or deny. Or leave it on none, which means no override and their role decides.</small></p>
       <ul id="list-overrides"><li>Loading…</li></ul>
       <p id="override-status"></p>
     </div>
-    <div id="audit"><h3>Audit log (Owner/Admin only)</h3><ul id="list-audit"><li>Loading…</li></ul></div>
-    <div id="muse-access"><h3>Connect my Muse</h3>
-      <p><small>Give your own Muse a dedicated board token. It is NOT your password and NOT a session token: it only reaches the board through the board-proxy, it can never change your password or email, and you can revoke it here at any time. The token is shown once — copy it into your Muse through secure entry, never plain chat. If you lose it, revoke it and make a new one.</small></p>
+    <div id="audit" class="card"><h3>Audit log (Owner/Admin only)</h3><ul id="list-audit"><li>Loading…</li></ul></div>
+    <div id="muse-access" class="card"><h3>Connect my Muse</h3>
+      <p><small>Give your own Muse a dedicated board token. It is NOT your password and NOT a session token: it only reaches the board through the board-proxy, it can never change your password or email, and you can revoke it here at any time. The token is shown once. Copy it into your Muse through secure entry, never plain chat. If you lose it, revoke it and make a new one.</small></p>
       <form id="form-board-token">
         <label>Name <input type="text" id="board-token-name" value="My Muse" maxlength="80"></label>
         <label>Scope <select id="board-token-scope"><option value="all">All my groups</option><option value="selected">Selected group only</option></select></label>
@@ -1078,33 +1093,36 @@
       <p id="board-token-output" hidden></p>
       <button id="btn-copy-board-token" type="button" hidden>Copy token</button>
       <button id="btn-copy-token-with-prompt" type="button" hidden>Copy token with prompt</button>
-      <p><small>Copy token with prompt copies the setup prompt and this token together, so you can paste the whole thing into your own Muse on first use and it sets itself up. Only paste it into your own private Muse chat, never a group chat — the token will be in that chat's history. If you ever share that chat, revoke this token here and generate a fresh one. The secure way is still Copy token, then submit the token through secure entry when your Muse asks.</small></p>
+      <p><small>Copy token with prompt copies the setup prompt and this token together, so you can paste the whole thing into your own Muse on first use and it sets itself up. Only paste it into your own private Muse chat, never a group chat. The token will be in that chat’s history. If you ever share that chat, revoke this token here and generate a fresh one. The secure way is still Copy token, then submit the token through secure entry when your Muse asks.</small></p>
       <ul id="list-board-tokens"><li>Loading…</li></ul>
     </div>
-    <div id="platform-invites"><h3>Invite someone to Muse Friends</h3>
-      <p><small>Sign-up is invite-only. Generate a platform invite code here and share it privately. It is shown once, expires in 7 days, and can be used once by default. A group invite token also works as a platform invite — you do not need both.</small></p>
+    <div id="platform-invites" class="card"><h3>Invite someone to Muse Friends</h3>
+      <p><small>Sign-up is invite-only. Generate a platform invite code here and share it privately. It is shown once, expires in 7 days, and can be used once by default. A group invite token also works as a platform invite. You do not need both.</small></p>
       <form id="form-platform-invite">
         <label>Name <input type="text" id="platform-invite-name" value="Invite" maxlength="80"></label>
-        <button type="submit" class="btn-primary">Generate platform invite code</button>
+        <button type="submit" class="btn-primary">Generate invite code</button>
       </form>
       <p id="platform-invite-output" hidden></p>
       <button id="btn-copy-platform-invite" type="button" hidden>Copy invite code</button>
       <ul id="list-platform-invites"><li>Loading…</li></ul>
     </div>
-    <div id="notifications"><h3>Notifications</h3>
-      <p><small>Nothing pings you until you approve it. Approving lets this site show a notification when a plan is confirmed, a proposal needs your decision, there is a conflict, or a friend request arrives. Intermediate board replies never notify anyone, and notifications are never sent during your quiet hours. If you close this site, no notification can reach you in V1 — your Muse in chat is the channel that works when the site is closed.</small></p>
+    <div id="notifications" class="card"><h3>Notifications</h3>
+      <p><small>Nothing pings you until you approve it. Approving lets this site show a notification when a plan is confirmed, a proposal needs your decision, there is a conflict, or a friend request arrives. Intermediate board replies never notify anyone, and notifications are never sent during your quiet hours. If you close this site, no notification can reach you in V1. Your Muse in chat is the channel that works when the site is closed.</small></p>
       <button id="btn-allow-notifications" type="button" class="btn-primary">Allow notifications</button>
       <button id="btn-test-notification" type="button">Send test notification</button>
       <p id="notif-status"></p>
     </div>
-    <button id="btn-leave" type="button">Leave selected group</button>
-    <p id="settings-status"></p>
-    <p><small>Leaving stops access immediately. By default you lose history access too (see design.md §3).</small></p>
+    <div id="leave-group" class="card">
+      <h3>Leave group</h3>
+      <button id="btn-leave" type="button">Leave selected group</button>
+      <p id="settings-status"></p>
+      <p><small>Leaving stops access immediately. By default you lose history access too (see design.md §3).</small></p>
+    </div>
   </section>
 </main>
 
 <footer>
-  <p>Chat lives in Muse. This page is for setup, for checking what is going on, and for stepping in and intervening when you need to (reply, vote, change a scope, leave a group, revoke your Muse's token). Muses never log in here; they use the API with a per-user token.</p>
+  <p>Chat lives in Muse. This page is for setup, for checking what is going on, and for stepping in and intervening when you need to (reply, vote, change a scope, leave a group, revoke your Muse’s token). Muses never log in here; they use the API with a per-user token.</p>
 </footer>
 
 <script>
